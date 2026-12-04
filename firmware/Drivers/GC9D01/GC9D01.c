@@ -163,10 +163,10 @@ static void GC9D01_SendSeq(const uint8_t (*seq)[GC9D01_SEQ_WIDTH], uint16_t rows
 
 #define GC9D01_SEQ_ROWS(t)  ((uint16_t)(sizeof(t) / sizeof((t)[0])))
 
-/* ── LCD 供电开关：PA3~PA7 五个 GPIO 并联（2026-10-27 固化）──────────────────
- * 旧版电路里 PA3(WP)/PA4~PA7 是给 SPI Flash 用的，Flash 已拆、这些脚悬空，
- * 因此把 LCD 的 VDD 接到这五个脚上，相当于一个"用 IO 做的负载开关"：
- * 五脚同开同关分摊电流（亮屏时整条 LCD 分支约 2mA@7.85V 输入侧）。
+/* ── LCD 供电开关：PA1~PA7 七个 GPIO 在 PCB 上并联至 LCD VDD ──────────────
+ * 旧版 SPI Flash 已移除，PA3~PA7 与 PA1/PA2 现均作为 LCD 供电脚。
+ * wk_gpio_config() 上电时把七脚全部设置为输出低；上电必须同时把七脚拉高，
+ * 禁止出现 PA3~PA7 推挽高电平而 PA1/PA2 推挽低电平的对冲。
  *
  * 时序（实测）：
  *   上电：先写 ODR=高 → 再切输出模式（避免切换瞬间的低电平毛刺）→ 等 5ms 供电稳定；
@@ -178,7 +178,8 @@ void GC9D01_PowerRailSet(uint8_t on)
     gpio_init_type g;
     uint16_t pins;
 
-    pins = (uint16_t)(GPIO_PINS_3 | GPIO_PINS_4 | GPIO_PINS_5 | GPIO_PINS_6 | GPIO_PINS_7);
+    pins = (uint16_t)(GPIO_PINS_1 | GPIO_PINS_2 | GPIO_PINS_3 | GPIO_PINS_4 |
+                      GPIO_PINS_5 | GPIO_PINS_6 | GPIO_PINS_7);
 
     gpio_default_para_init(&g);
     g.gpio_pins = pins;

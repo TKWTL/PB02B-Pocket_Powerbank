@@ -269,7 +269,7 @@ static void pm_at32_standby(void *ctx)
     gpio_init_struct.gpio_pull = GPIO_PULL_NONE;
     gpio_init(GPIOB, &gpio_init_struct);
 
-    /* Standby同样隔离LCD控制引脚并主动关闭PA3~PA7供电；已由suspend完成SLPIN。 */
+    /* Standby同样隔离LCD控制引脚并主动关闭PA1~PA7七脚供电；已由suspend完成SLPIN。 */
     pm_sleep_pins_idle();
 
     /* 唯一Standby唤醒源：PA0 = NEXT/PWR = WKUP1，按键拉高唤醒。

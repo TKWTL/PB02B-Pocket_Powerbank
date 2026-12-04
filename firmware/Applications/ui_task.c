@@ -419,7 +419,7 @@ void ui_task_func(void *pvParameters)
     (void)pvParameters;
     lv_init();
 
-    /* 开机：LCD VDD 由 PA3~PA7 供电，必须先上电（内部含 5ms 稳定等待），
+    /* 开机：LCD VDD 由 PA1~PA7 七脚并联供电，必须先上电（内部含 5ms 稳定等待），
      * 再让驱动发复位/初始化命令。 */
     GC9D01_PowerRailSet(1);
 
