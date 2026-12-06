@@ -394,13 +394,15 @@ static void ui_fault_notice_tick(void)
     char code[16];
     if (pm_api_ui_should_block() || menu_ui_transition_busy()) return;
     if (!SW6306_AlgoTakeNotice(&notice)) return;
-    if (notice.code == 100U) {
-        menu_ui_toast_show("CAPACITY LEARN", "Learning complete", 2500U, 1U);
-        return;
-    }
-    mini_snprintf(code, sizeof(code), "E%02u  %s",
-                  (unsigned)notice.code, notice.severity >= 3U ? "FAULT" : "NOTICE");
-    menu_ui_toast_show(code, SW6306_AlgoNoticeText(notice.code),
+    /* 与PB10A保持E(异常)/N(通知)编号分离；通知标题和内容跟随菜单语言。
+     * N01容量学习、N02小电流异常、N03充满、N04放电UVLO。
+     * 真实E13仍代表未知放电/充电保护，不再把正常充满误报为故障。 */
+    mini_snprintf(code, sizeof(code), "%c%02u %s",
+                  notice.code >= 100U ? 'N' : 'E',
+                  (unsigned)(notice.code >= 100U ? notice.code - 99U : notice.code),
+                  menu_tr(notice.severity >= 3U ? "FAULT" :
+                          notice.severity == 2U ? "WARNING" : "INFO"));
+    menu_ui_toast_show(code, menu_tr(SW6306_AlgoNoticeText(notice.code)),
                        notice.severity >= 3U ? 4000U : 2500U, notice.severity);
 }
 

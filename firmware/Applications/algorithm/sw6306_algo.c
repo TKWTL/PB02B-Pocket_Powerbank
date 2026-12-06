@@ -149,7 +149,8 @@ static sw6306_fault_view_t s_fault;
 static sw6306_notice_t s_notice;
 static uint8_t s_notice_pending;
 static uint32_t s_fault_seen_seq;
-static uint8_t s_fault_prev_events, s_fault_prev_active;
+static uint8_t s_fault_prev_events, s_fault_prev_active, s_fault_prev_full;
+static uint8_t s_full_stop_latched, s_uvlo_stop_latched; /* 普通充满/UVLO的连续关断状态不重复报E13 */
 static uint32_t s_fault_prev_details;
 
 const char *SW6306_AlgoNoticeText(uint8_t code)
@@ -170,6 +171,8 @@ const char *SW6306_AlgoNoticeText(uint8_t code)
     case 13: return "POWER PROTECT";
     case 100: return "CAP LEARN DONE";
     case 101: return "LOW CURRENT ERROR";
+    case 102: return "CHARGE COMPLETE";
+    case 103: return "DISCHARGE UVLO";
     default: return "NO FAULT";
     }
 }
@@ -236,23 +239,64 @@ static void sw6306_fault_poll(void)
     uint32_t seq = SW6306_StatusReadSequence();
     uint32_t details;
     uint8_t event_err, live, code, new_fault;
+    uint8_t fresh_events, full_event, uvlo_event, normal_uvlo;
+    uint8_t charge_new_reason, discharge_new_reason;
+    sw6306_fault_snapshot_t filtered;
 
     if (seq == 0U || seq == s_fault_seen_seq) return;
     s_fault_seen_seq = seq;
     SW6306_GetFaultSnapshot(&snap);
 
+    /* CHGD与充电异常共用0x15[3]，需结合0x2B[5]与新增原因判断。
+     * 与PB10A一致，充满不视作E13；UVLO为正常放电终止，不纳入故障历史。
+     * 真实并发保护原因仍走故障解码，信息事件只使用Nxx通知。 */
+    fresh_events = snap.event0 & (uint8_t)~s_fault_prev_events;
+    full_event = ((snap.charge & SW6306_FAULT2_FULL) != 0U &&
+                  (snap.charge & (uint8_t)~SW6306_FAULT2_FULL) == 0U &&
+                  (snap.event0 & SW6306_FAULT0_CHGERR) != 0U &&
+                  ((snap.charge & SW6306_FAULT2_FULL & (uint8_t)~s_fault_prev_full) != 0U ||
+                   ((fresh_events & SW6306_FAULT0_CHGERR) != 0U &&
+                    (snap.system & SW6306_SYS_STAT_CHGERR) == 0U))) ? 1U : 0U;
+    uvlo_event = (fresh_events & SW6306_FAULT0_UVLO) != 0U;
+    /* 0x2A/0x2C为历史原因；不能因为过去的历史位还在，就把本次正常UVLO
+     * 归咎于旧故障。只有新出现的放电保护原因才与UVLO分别上报。 */
+    charge_new_reason = ((snap.charge & (uint8_t)~SW6306_FAULT2_FULL) &
+                          (uint8_t)~(s_fault_prev_details >> 8)) != 0U;
+    discharge_new_reason = ((snap.discharge & (uint8_t)~s_fault_prev_details) != 0U ||
+                             ((snap.extra & (SW6306_FAULT3_DCHG_62368UT |
+                                             SW6306_FAULT3_OV_DPDM | SW6306_FAULT3_OV_CC)) &
+                              (uint8_t)~(s_fault_prev_details >> 16)) != 0U);
+    if (snap.system & SW6306_SYS_STAT_CHGING) s_full_stop_latched = 0U;
+    if (full_event) s_full_stop_latched = 1U;
+    if (charge_new_reason) s_full_stop_latched = 0U;
+    if ((snap.system & SW6306_SYS_STAT_DISCHGERR) == 0U &&
+        (snap.event0 & SW6306_FAULT0_UVLO) == 0U) s_uvlo_stop_latched = 0U;
+    if (uvlo_event && !discharge_new_reason) s_uvlo_stop_latched = 1U;
+    if (discharge_new_reason) s_uvlo_stop_latched = 0U;
+    normal_uvlo = s_uvlo_stop_latched;
+
+    filtered = snap;
+    filtered.event0 &= (uint8_t)~SW6306_FAULT0_UVLO;
+    if (s_full_stop_latched) {
+        filtered.event0 &= (uint8_t)~SW6306_FAULT0_CHGERR;
+        filtered.system &= (uint8_t)~SW6306_SYS_STAT_CHGERR;
+    }
+    if (normal_uvlo) {
+        filtered.event0 &= (uint8_t)~SW6306_FAULT0_DISCHGERR;
+        filtered.system &= (uint8_t)~SW6306_SYS_STAT_DISCHGERR;
+    }
+
     /* FULL不是故障；REG0x2C[7:6]是芯片按键编码，不参与故障签名。 */
     details = (uint32_t)snap.discharge |
               ((uint32_t)(snap.charge & (uint8_t)~SW6306_FAULT2_FULL) << 8) |
               ((uint32_t)(snap.extra & 0x1FU) << 16);
-    event_err = snap.event0 & (SW6306_FAULT0_UVLO |
-                               SW6306_FAULT0_CHGERR | SW6306_FAULT0_DISCHGERR);
-    live = snap.system & (SW6306_SYS_STAT_CHGERR | SW6306_SYS_STAT_DISCHGERR);
+    event_err = filtered.event0 & (SW6306_FAULT0_CHGERR | SW6306_FAULT0_DISCHGERR);
+    live = filtered.system & (SW6306_SYS_STAT_CHGERR | SW6306_SYS_STAT_DISCHGERR);
     new_fault = ((event_err && ((event_err & (uint8_t)~s_fault_prev_events) != 0U ||
                                  details != s_fault_prev_details)) ||
                  (!s_fault_prev_active && live) ||
                  (details && !s_fault_prev_details)) ? 1U : 0U;
-    code = sw6306_fault_decode(&snap);
+    code = sw6306_fault_decode(&filtered);
     taskENTER_CRITICAL();
     if (new_fault && code != 0U) {
         s_fault.code = code;
@@ -267,9 +311,13 @@ static void sw6306_fault_poll(void)
     s_fault.active = (live != 0U) ? 1U : 0U;
     taskEXIT_CRITICAL();
 
+    /* 真实故障优先于普通通知；同一快照内的充满/UVLO不覆盖故障。 */
+    if (uvlo_event) sw6306_fault_offer_notice(103U, 1U);
+    if (full_event) sw6306_fault_offer_notice(102U, 1U);
     if (new_fault && code != 0U) sw6306_fault_offer_notice(code, s_fault.severity);
 
     s_fault_prev_events = snap.event0;
+    s_fault_prev_full = snap.charge & SW6306_FAULT2_FULL;
     s_fault_prev_active = live;
     s_fault_prev_details = details;
     /* 快照及通知入RAM后才清事件。0x2A～0x2C不可写1清零。 */
@@ -422,7 +470,8 @@ void SW6306_AlgoInit(void)
     s_capacity_cycle = 1U;
     s_special_mode = SW6306_SPECIAL_NONE;
     s_fault_seen_seq = 0U;
-    s_fault_prev_events = s_fault_prev_active = 0U;
+    s_fault_prev_events = s_fault_prev_active = s_fault_prev_full = 0U;
+    s_full_stop_latched = s_uvlo_stop_latched = 0U;
     s_fault_prev_details = 0U;
     s_notice_pending = 0U;
     s_fault = (sw6306_fault_view_t){0};
@@ -802,6 +851,12 @@ void SW6306_AlgoOnDriverReinitialized(void)
     SW6306_AlgoResetAutoOffTimer();
     s_a1_auto_off = 0xFFU;
     s_lc_verify_pending = s_lc_retry_count = 0U;
+    /* 芯片独立复位后旧的W1C边沿及充满/UVLO关断状态不再可靠；
+     * 清判定状态，但保留RAM最近故障和累计故障次数。 */
+    s_fault_seen_seq = 0U;
+    s_fault_prev_events = s_fault_prev_active = s_fault_prev_full = 0U;
+    s_fault_prev_details = 0U;
+    s_full_stop_latched = s_uvlo_stop_latched = 0U;
     sw6306_algo_set_command(SW6306_CMD_PROTOCOL |
                             SW6306_CMD_POWER |
                             SW6306_CMD_LEARN_ENABLE |

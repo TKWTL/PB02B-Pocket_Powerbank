@@ -69,7 +69,33 @@ static const menu_tr_t menu_tr_table[] = {
     { "Battery", "电池" },
     { "Accelerator", "加速度计" },
     { "Timer", "时钟" },
-    { "Fault", "错误" },
+    { "Fault", "故障" },
+    /* Status/Fault与SW6306 Toast共用的提示文案；英文key来自SW6306_AlgoNoticeText。 */
+    { "NO FAULT", "无故障" },
+    { "Last: None", "最近: 无" },
+    { "Count: %u", "次数: %u" },
+    { "ACTIVE", "当前" },
+    { "HISTORY", "历史" },
+    { "FAULT", "故障" },
+    { "WARNING", "警告" },
+    { "INFO", "提示" },
+    { "BAT UVLO", "电池欠压" },
+    { "BAT OVERVOLT", "电池过压" },
+    { "CHIP OVERHEAT", "芯片过热" },
+    { "NTC OVERHEAT", "NTC过热" },
+    { "VBUS SHORT", "VBUS短路" },
+    { "VBUS OVERLOAD", "VBUS过载" },
+    { "VBUS OVERVOLT", "VBUS过压" },
+    { "CHARGE TIMEOUT", "充电超时" },
+    { "BAT TOO LOW", "电池电压过低" },
+    { "DPDM OVERVOLT", "DPDM过压" },
+    { "CC OVERVOLT", "CC过压" },
+    { "TEMP LIMIT", "温度限制" },
+    { "POWER PROTECT", "功率保护" },
+    { "CAP LEARN DONE", "容量学习完成" },
+    { "LOW CURRENT ERROR", "小电流模式异常" },
+    { "CHARGE COMPLETE", "充电完成" },
+    { "DISCHARGE UVLO", "放电欠压截止" },
     /* Status → Battery */
     { "Max: %lu.%02lu Wh", "最大能量: %lu.%02lu Wh" },
     { "Now: %lu.%02lu Wh", "当前能量: %lu.%02lu Wh" },
@@ -841,17 +867,17 @@ void menu_status_refresh(void)
         }
     }
     if (fault.code == 0U) {
-        mini_snprintf(menu_status_fault_line, sizeof(menu_status_fault_line), "NO FAULT");
-        mini_snprintf(menu_status_fault_reason, sizeof(menu_status_fault_reason), "Last: None");
+        mini_snprintf(menu_status_fault_line, sizeof(menu_status_fault_line), "%s", menu_tr("NO FAULT"));
+        mini_snprintf(menu_status_fault_reason, sizeof(menu_status_fault_reason), "%s", menu_tr("Last: None"));
     } else {
         mini_snprintf(menu_status_fault_line, sizeof(menu_status_fault_line),
                       "E%02u %s", (unsigned)fault.code,
-                      fault.active ? "ACTIVE" : "HISTORY");
+                      menu_tr(fault.active ? "ACTIVE" : "HISTORY"));
         mini_snprintf(menu_status_fault_reason, sizeof(menu_status_fault_reason),
-                      "%s", SW6306_AlgoNoticeText(fault.code));
+                      "%s", menu_tr(SW6306_AlgoNoticeText(fault.code)));
     }
     mini_snprintf(menu_status_fault_count, sizeof(menu_status_fault_count),
-                  "Count: %u", (unsigned)fault.count);
+                  menu_tr("Count: %u"), (unsigned)fault.count);
 
     /* ---- Battery：全整数字符串格式，避免链接printf浮点转换代码 ---- */
     if (SW6306_IsInitialized()) {

@@ -83,7 +83,7 @@ typedef struct {
     uint8_t event0, system, discharge, charge, extra; /* last raw snapshot */
 } sw6306_fault_view_t;
 typedef struct {
-    uint8_t code;       /* 1..13 fault, 100 = capacity learning completed */
+    uint8_t code;       /* E01..E13故障；N01..N04使用100..103：学习/小电流/充满/UVLO */
     uint8_t severity;
 } sw6306_notice_t;
 void SW6306_AlgoGetFaultView(sw6306_fault_view_t *out);
