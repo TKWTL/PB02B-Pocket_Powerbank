@@ -348,7 +348,7 @@ static const pm_device_node_t s_pm_sw6306 = {
     SW6306_AlgoPmSuspend,
     SW6306_AlgoPmResume,
     0,
-    20,
+    28, /* 在SD3078之后：运输IO拉高立即切断系统电源，不再执行其他I2C */
     0,
     0
 };

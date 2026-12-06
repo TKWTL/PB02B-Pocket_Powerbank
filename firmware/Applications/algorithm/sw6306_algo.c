@@ -32,6 +32,7 @@
 #define SW6306_CMD_C1_REMOVE      (1U << 12)
 #define SW6306_CMD_TRANSPORT      (1U << 13)
 #define SW6306_CMD_PORT_QC        (1U << 14)
+#define SW6306_CMD_C1_ROLE        (1U << 15)
 
 sw6306_algo_config_t SW6306_AlgoConfig = {
     1U, 1U,             /* PD out/in */
@@ -54,12 +55,15 @@ sw6306_algo_config_t SW6306_AlgoConfig = {
 uint8_t SW6306_PortC1InFast = 1U;
 uint8_t SW6306_PortC1OutFast = 1U;
 uint8_t SW6306_PortA1OutFast = 1U;
+uint8_t SW6306_C1InputEnable = 1U;
+uint8_t SW6306_C1OutputEnable = 1U;
 static volatile uint16_t s_commands;
 static volatile uint8_t s_transport_denied;
 static void sw6306_fault_offer_notice(uint8_t code, uint8_t severity);
 static volatile uint8_t s_special_toggle_req;
 static volatile sw6306_special_mode_t s_special_mode;
-static volatile uint8_t s_a1_port_request; /* 0=无,1=A1插入,2=A1拔出; SW6306_task唯一执行者 */
+static volatile uint8_t s_a1_port_request; /* 真实A1人工插入/拔出 */
+static volatile uint8_t s_a2_port_request; /* WLED独占A2假插入/拔出 */
 static uint8_t s_a1_auto_off = 0xFFU; /* 0/1为已应用值，0xFF强制重配置 */
 static uint32_t s_last_high_load_tick;
 static uint8_t s_slow_stop_count;
@@ -476,7 +480,7 @@ void SW6306_AlgoInit(void)
     s_notice_pending = 0U;
     s_fault = (sw6306_fault_view_t){0};
     s_transport_denied = 0U;
-    s_a1_port_request = 0U;
+    s_a1_port_request = s_a2_port_request = 0U;
     s_a1_auto_off = 0xFFU;
     s_special_toggle_req = 0U;
     s_slow_stop_count = 0U;
@@ -491,6 +495,7 @@ void SW6306_AlgoInit(void)
                  SW6306_CMD_POWER |
                  SW6306_CMD_LEARN_ENABLE |
                  SW6306_CMD_PORT_QC |
+                 SW6306_CMD_C1_ROLE |
                  SW6306_CMD_UNUSED_REMOVE;
     taskEXIT_CRITICAL();
 }
@@ -582,13 +587,13 @@ void SW6306_AlgoUpdate(void)
 /* UI requests stay in RAM; this runs in SW6306_task. Low current ends after
  * 1h without IBUS>80mA. Slow charge halves current configured input power. */
 /* Only the SW6306 task invokes this service; elapsed time uses FreeRTOS ticks.
- * Low-current (deliberately retained output), charging and WLED fake A1 are exempt. */
+ * 小电流模式、充电和独立的WLED假A2计量需求均不触发软件自动全关。 */
 static void sw6306_auto_off_tick(uint32_t now)
 {
     int32_t idx = SW6306_AutoOffTimeIndex;
     if (idx < 0 || idx >= 7 ||
         s_special_mode == SW6306_SPECIAL_LOW_CURRENT ||
-        SW6306_IsCharging() || WLED_AlgoIsOn() || WLED_AlgoOwnsFakeA1() ||
+        SW6306_IsCharging() || WLED_AlgoIsOn() || WLED_AlgoOwnsFakeA2() ||
         (!SW6306_IsPortA1ON() && !SW6306_IsPortC1ON()) ||
         SW6306_ReadIBUS() > (uint16_t)SW6306_AutoOffThreshold_mA) {
         SW6306_AlgoResetAutoOffTimer();
@@ -685,10 +690,10 @@ uint32_t SW6306_AlgoGetLowCurrentRemainingMs(void)
 void SW6306_AlgoProcessCommands(void)
 {
     uint16_t cmd = sw6306_algo_take_commands();
-    uint8_t retry = 0U;
-    uint8_t a1_event;
+    uint16_t retry = 0U; /* 包含bit14/15的延期命令，不能截断成uint8_t */
+    uint8_t a1_event, a2_event;
 
-    /* 即使无命令，也要根据WLED/低电流模式调整A1硬件空载策略。 */
+    /* A1真实端口空载关断与WLED-A2不再关联。 */
     if (cmd & SW6306_CMD_REINIT) {
         SW6306_AlgoInvalidateDischargeSession();
         SW6306_MarkUninitialized();
@@ -701,11 +706,9 @@ void SW6306_AlgoProcessCommands(void)
         return;
     }
 
-    /* WLED假A1计量/低电流模式不能被硬件空载判定中断。
-     * 只在状态变化时写0x118，避免100ms循环持续I2C写。 */
+    /* WLED仅使用A2，A1只在低电流模式期间关闭硬件空载判定。 */
     {
-        uint8_t enable = (s_special_mode != SW6306_SPECIAL_LOW_CURRENT &&
-                          WLED_AlgoMeterBusy() == 0U) ? 1U : 0U;
+        uint8_t enable = (s_special_mode != SW6306_SPECIAL_LOW_CURRENT) ? 1U : 0U;
         if (enable != s_a1_auto_off) {
             SW6306_A1AutoOffSet(enable);
             s_a1_auto_off = enable;
@@ -726,6 +729,23 @@ void SW6306_AlgoProcessCommands(void)
             if (SW6306_TransportPortsIdle() == 0U) {
                 retry |= pending;
                 cmd &= (uint16_t)~pending;
+            }
+        }
+    }
+
+    /* 仅在C1完全断开时更新DRP/Source-only/Sink-only以及CC驱动。
+     * A1与WLED独占A2不阻塞C1角色切换；请求在未满足条件前保留。 */
+    if (cmd & SW6306_CMD_C1_ROLE) {
+        static TickType_t s_last_c1_role_check;
+        TickType_t now = xTaskGetTickCount();
+        if ((uint32_t)(now - s_last_c1_role_check) < pdMS_TO_TICKS(500U)) {
+            retry |= SW6306_CMD_C1_ROLE;
+        } else {
+            s_last_c1_role_check = now;
+            if (SW6306_C1PortIdle() != 0U) {
+                SW6306_C1RoleSet(SW6306_C1InputEnable, SW6306_C1OutputEnable);
+            } else {
+                retry |= SW6306_CMD_C1_ROLE;
             }
         }
     }
@@ -770,11 +790,8 @@ void SW6306_AlgoProcessCommands(void)
         SW6306_SetLowCurrentMode(s_special_mode == SW6306_SPECIAL_LOW_CURRENT);
         s_lc_verify_pending = 1U;
     }
-    /* A2/C2 have no connectors: always remove after SW6306 initialization. */
-    if (cmd & SW6306_CMD_UNUSED_REMOVE) {
-        SW6306_PortA2Remove();
-        SW6306_PortC2Remove();
-    }
+    /* 仅C2无连接器需固定移除；A2由WLED状态机独占控制。 */
+    if (cmd & SW6306_CMD_UNUSED_REMOVE) SW6306_PortC2Remove();
     if (cmd & SW6306_CMD_LEARN_ENABLE) {
         SW6306_CapacityLearningSet(1U);
     }
@@ -799,14 +816,16 @@ void SW6306_AlgoProcessCommands(void)
         SW6306_UFCSBroadcast();
     }
 
-    /* load_task仅在10ms节拍发出WLED/用户A1 RAM意图，不直接访问SW6306 I2C。
-     * 此处和其他SW6306端口命令在同一任务串行执行，ForceOff始终最后生效。 */
+    /* 真实A1用户命令与WLED假A2命令单独锁存、统一串行执行，不再相互移交所有权。 */
     taskENTER_CRITICAL();
     a1_event = s_a1_port_request;
-    s_a1_port_request = 0U;
+    a2_event = s_a2_port_request;
+    s_a1_port_request = s_a2_port_request = 0U;
     taskEXIT_CRITICAL();
     if (a1_event == 1U) SW6306_PortA1Insert();
     else if (a1_event == 2U) SW6306_PortA1Remove();
+    if (a2_event == 1U) SW6306_PortA2Insert();
+    else if (a2_event == 2U) SW6306_PortA2Remove();
 
     if (cmd & (SW6306_CMD_FORCE_OFF | SW6306_CMD_C1_REMOVE | SW6306_CMD_C1_INSERT)) {
         SW6306_AlgoResetAutoOffTimer();
@@ -862,6 +881,7 @@ void SW6306_AlgoOnDriverReinitialized(void)
                             SW6306_CMD_LEARN_ENABLE |
                             SW6306_CMD_LOW_CURRENT |
                             SW6306_CMD_PORT_QC |
+                 SW6306_CMD_C1_ROLE |
                             SW6306_CMD_UNUSED_REMOVE);
 }
 /*************************** SW6306 配置应用算法结束 ****************************/
@@ -880,6 +900,11 @@ void SW6306_AlgoRequestPPSBroadcast(void)
 void SW6306_AlgoRequestUFCSBroadcast(void)
 {
     sw6306_algo_set_command(SW6306_CMD_UFCS_BROADCAST);
+}
+
+void SW6306_AlgoRequestC1RoleApply(void)
+{
+    sw6306_algo_set_command(SW6306_CMD_C1_ROLE);
 }
 
 void SW6306_AlgoRequestPortFastChargeApply(void)
@@ -922,6 +947,13 @@ uint8_t SW6306_AlgoTakeTransportDenied(void)
     s_transport_denied = 0U;
     taskEXIT_CRITICAL();
     return denied;
+}
+
+void SW6306_AlgoRequestA2PortEvent(uint8_t insert)
+{
+    taskENTER_CRITICAL();
+    s_a2_port_request = (insert != 0U) ? 1U : 2U;
+    taskEXIT_CRITICAL();
 }
 
 void SW6306_AlgoRequestA1PortEvent(uint8_t insert)
@@ -995,9 +1027,9 @@ void SW6306_AlgoPmSuspend(void *ctx)
     (void)ctx;
 
     if (pm_api_transport_mode_requested() != 0U) {
-        /* 运输模式不保留任何输出/充放电活动：先强制关闭端口，再进入芯片最低功耗。 */
-        SW6306_ForceOff();
-        SW6306_LPSet();
+        /* 新硬件IO控制外部断电锁存：仅置SW6306 IO高电平，随后将立即失电。
+         * 不再发送ForceOff/LPSet；其余I2C设备应先完成suspend。 */
+        SW6306_IO1Set(1U);
     } else {
         SW6306_LPSet();
     }

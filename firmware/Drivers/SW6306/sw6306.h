@@ -1151,9 +1151,9 @@ struct SW6306_StatusTypedef
 //0x132 SW6306_CTRG_TYPEC1          C1 Type C设置
 #define SW6306_TYPEC_VCONN_NOOCP    0x80U//禁止VCONN引脚过流异常检测
 #define SW6306_TYPEC1_MSK           0x03U//C1 Type C设置寄存器有效位
-#define SW6306_TYPEC1_SNK           0x02U//Type C2仅为sink
-#define SW6306_TYPEC1_SRC           0x01U//Type C2仅为source
-#define SW6306_TYPEC1_DRP           0x00U//Type C2为有try.SRC功能的DRP口
+#define SW6306_TYPEC1_SNK           0x02U//Type C1仅为Sink（仅允许输入充电）
+#define SW6306_TYPEC1_SRC           0x01U//Type C1仅为Source（仅允许输出供电）
+#define SW6306_TYPEC1_DRP           0x00U//Type C1双角色DRP（输入与输出均允许）
 
 //0x133 SW6306_CTRG_PD0             PD协议设置0
 #define SW6306_PD0_MSK              0xB8U//PD协议设置0寄存器有效位
@@ -1366,6 +1366,8 @@ uint8_t SW6306_ReadFaultCharge(void);           //读取REG0x2B充电异常历�
 uint8_t SW6306_ReadSystemStatus(void);          //读取REG0x18系统实时状态
 //端口状态相关操作
 SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG); //更新端口状态镜像寄存器(0x13,0x18,0x19,0x1C,0x1D)
+uint32_t SW6306_PortReadSequence(void);   /* PortStatusLoad成功完成一次后递增 */
+uint8_t SW6306_C1PortIdle(void);         /* 仅C1断开，实时I2C检查；失败时返回0 */
 uint8_t SW6306_TransportPortsIdle(void);        //实时读取端口与CC；I2C失败或占用均返回0
 uint8_t SW6306_IsPortC1ON(void);                //读取C1口通路是否打开
 uint8_t SW6306_IsPortC2ON(void);                //读取C2口通路是否打开
@@ -1383,6 +1385,7 @@ SW6306_RET SW6306_SetMaxOutputPower(SW6306_ARGS(uint8_t watt)); //设置最大�
 uint8_t SW6306_GetMaxOutputPowerSetting(void);  //读取当前目标最大输出功率（W）
 const char *SW6306_ReadProtocol(void);          //读取协议名称字符串
 /* 端口快充总开关（0x11F PORTQC，0=使能/1=禁止；A 口仅输出方向） */
+SW6306_RET SW6306_C1RoleSet(SW6306_ARGS(uint8_t input_enable, uint8_t output_enable)); /* 0x132角色+0x2D CC */
 SW6306_RET SW6306_PortFastChargeSet(SW6306_ARGS(sw6306_port_t port, sw6306_port_dir_t dir, uint8_t enable));
 /* 全局协议开关：SCP仅管理sink，source高低压分别通过SCPSourceSet管理。 */
 SW6306_RET SW6306_ProtocolEnable(SW6306_ARGS(sw6306_proto_t proto, sw6306_proto_dir_t dir, uint8_t enable));

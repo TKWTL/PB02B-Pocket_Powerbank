@@ -12,9 +12,9 @@ static void sw6306_update_sleep_block(void)
         SW6306_AlgoGetSpecialMode() == SW6306_SPECIAL_LOW_CURRENT ||
         SW6306_IsLowCurrentMode() != 0U);
 
-    /* 任意端口通路打开（本硬件真实口：C1/A1；A1 兼作 WLED 假插入口。
-     * 假插入与真实负载由 UI 用 BUS 电流区分，见 main_screen.c a1_is_real_load） */
-    port_on = (SW6306_IsPortC1ON() != 0 || SW6306_IsPortA1ON() != 0) ? 1 : 0;
+    /* C1/A1是实际USB口；A2专用于WLED计量，工作时也需保持RUN。 */
+    port_on = (SW6306_IsPortC1ON() != 0 || SW6306_IsPortA1ON() != 0 ||
+               SW6306_IsPortA2ON() != 0) ? 1 : 0;
     /* 总线有压且有电流 = 充电/放电活跃，不依赖端口 ON 位（防端口位漏检误入睡） */
     bus_active = (SW6306_ReadVBUS() > 4000 && SW6306_ReadIBUS() > 50) ? 1 : 0;
 
@@ -66,7 +66,7 @@ void SW6306_task_func(void *pvParameters)
              * 检流电阻读不到这部分电流，只能由 MCU 写寄存器补算，
              * 所以旧代码在这里把方向设成放电、并塞一个固定 10mA。
              * 新版硬件取电点统一移到检流电阻“之前”，WLED 电流天然流经检流电阻、
-             * 由芯片内部库仑计统计（实测：A1 假插入亮灯时 BatCap 会下降）。
+             * 由芯片内部库仑计统计（旧版实测：假插入亮灯时 BatCap 会下降）。
              * 因此这里必须保持关闭，否则同一份电流被重复计入两次。
              * SW6306_Iext* 三个 API 保留在驱动里（SW6306 库是面向通用驱动的），仅本应用不再使用。 */
             SW6306_IextEnSet(0);

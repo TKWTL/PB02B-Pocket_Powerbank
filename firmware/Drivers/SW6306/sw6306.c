@@ -21,6 +21,7 @@ static void sw6306_i2c_failed(void)
 }
 static void sw6306_i2c_succeeded(void) { s_i2c_fail_groups = 0U; }
 
+static volatile uint32_t s_port_read_seq; /* 每次PortStatus完整成功读取递增 */
 static uint8_t s_pomax_target = SW6306_OUTPUT_POWER_MAX;   // 运行时最大输出功率目标（W），Init 写入、可由 SetMaxOutputPower 修改
 
 /* 功率设置会立即重算并重播协议电流能力；实现定义在初始化区。 */
@@ -299,11 +300,42 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG)//更新端口状态镜像寄存�
     SW6306_Status.typec_stat = t[2];//0x19
     SW6306_Status.typea_qcin = t[3];//0x1C
     SW6306_Status.port_stat  = t[4];//0x1D
+    ++s_port_read_seq; /* 镜像就绪后发布新快照；WLED/A2仅确认新快照 */
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
 }
+uint32_t SW6306_PortReadSequence(void)
+{
+    return s_port_read_seq;
+}
+
+/* C1角色切换只需检查C1本身，A1或WLED-A2活动不阻塞C1的安全改配；
+ * 真实CC连接、充电会话以及状态读取失败均拒绝。 */
+uint8_t SW6306_C1PortIdle(void)
+{
+    uint8_t sys, typec, port;
+    if (!SW6306_IsInitialized()) return 0U;
+    SW6306_MUTEX_TAKE;
+    SW6306_RegsetSwitch(SW6306_STRG_SYS_STAT);
+    if (SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_SYS_STAT,
+                           &sys, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK ||
+        SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_TYPEC,
+                           &typec, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK ||
+        SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_PORT_STA,
+                           &port, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK) {
+        SW6306_MUTEX_GIVE;
+        return 0U;
+    }
+    SW6306_MUTEX_GIVE;
+    return ((sys & (SW6306_SYS_STAT_C1ON | SW6306_SYS_STAT_CHGING)) == 0U &&
+            (typec & (SW6306_TYPEC_C1MSK | SW6306_TYPEC_C1_CC1 |
+                      SW6306_TYPEC_C1_CC2)) == 0U &&
+            (port & (SW6306_PORT_STA_C1SRC | SW6306_PORT_STA_C1SNK |
+                     SW6306_PORT_STA_C1OL)) == 0U) ? 1U : 0U;
+}
+
 /* 运输模式安全门：重新读取实时端口状态；任一读操作失败即拒绝。
- * A口禁止VBUS插拔检测，不能识别所有已插但未供电的被动A口连接；
+ * A1已经开启VBUS插拔检测；A2专用假插入也必须在运输前关闭；
  * 已打开A1、检测到A1在线的情况禁止运输；物理端口存在标志不能表示设备插入。
  * 独立于SW6306缓存镜像，避免利用500ms前的旧数据。 */
 uint8_t SW6306_TransportPortsIdle(void)
@@ -320,10 +352,12 @@ uint8_t SW6306_TransportPortsIdle(void)
     }
     SW6306_MUTEX_GIVE;
     return ((sys & (SW6306_SYS_STAT_CHGING | SW6306_SYS_STAT_DISCHGING |
-                    SW6306_SYS_STAT_C1ON | SW6306_SYS_STAT_A1ON)) == 0U &&
+                    SW6306_SYS_STAT_C1ON | SW6306_SYS_STAT_A1ON |
+                    SW6306_SYS_STAT_A2ON)) == 0U &&
             (typec & (SW6306_TYPEC_C1MSK | SW6306_TYPEC_C1_CC1 | SW6306_TYPEC_C1_CC2)) == 0U &&
             (port & (SW6306_PORT_STA_C1SRC | SW6306_PORT_STA_C1SNK |
-                     SW6306_PORT_STA_C1OL | SW6306_PORT_STA_A1OL)) == 0U) ? 1U : 0U;
+                     SW6306_PORT_STA_C1OL | SW6306_PORT_STA_A1OL |
+                     SW6306_PORT_STA_A2OL)) == 0U) ? 1U : 0U;
 }
 
 uint8_t SW6306_IsPortC1ON(void)
@@ -802,6 +836,28 @@ uint8_t SW6306_GetMaxOutputPowerSetting(void)
     return s_pomax_target;
 }
 
+/* C1输入/输出允许位。0x132选择DRP/仅Source/仅Sink；双关时暂时关闭CC驱动。
+ * 0x2D[1]是“暂时”关CC，不应将其误称为物理断电。只能在C1断开时应用。 */
+SW6306_RET SW6306_C1RoleSet(SW6306_ARGS(uint8_t input_enable, uint8_t output_enable))
+{
+    uint8_t role;
+    SW6306_FUNC_BEGIN;
+    role = (!input_enable && output_enable) ? SW6306_TYPEC1_SRC :
+           (input_enable && !output_enable) ? SW6306_TYPEC1_SNK :
+                                              SW6306_TYPEC1_DRP;
+    SW6306_MUTEX_TAKE;
+    SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
+    SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_TYPEC1);
+    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_TYPEC1,
+                      SW6306_TYPEC1_MSK, role);
+    SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_CCDRV);
+    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_CCDRV,
+                      SW6306_CCDRV_C1OFF,
+                      (input_enable || output_enable) ? 0U : SW6306_CCDRV_C1OFF);
+    SW6306_MUTEX_GIVE;
+    SW6306_FUNC_END;
+}
+
 /* 端口快充总开关（0x11F PORTQC）：0=使能快充，1=禁止快充。
  * A 口仅输出方向；C 口可选输入/输出。 */
 SW6306_RET SW6306_PortFastChargeSet(SW6306_ARGS(sw6306_port_t port, sw6306_port_dir_t dir, uint8_t enable))
@@ -1075,7 +1131,7 @@ SW6306_RET SW6306_PortA1Remove(SW6306_NOARG)//触发A1口拔出事件
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
 }
-/* 仅调整A1硬件空载关断；WLED假A1计量或小电流模式时临时禁用。 */
+/* 只在小电流模式中关闭A1空载自动关断；WLED的假插入已迁移至独立A2。 */
 SW6306_RET SW6306_A1AutoOffSet(SW6306_ARGS(uint8_t enable))
 {
     SW6306_FUNC_BEGIN;
@@ -1404,12 +1460,12 @@ SW6306_RET SW6306_Init(SW6306_NOARG)
     //启用NTC保护(0x116[4]=0)，保留温度阈值/62368/恒温环寄存器控制
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_DCDC2, SW6306_DCDC2_MSK, SW6306_DCDC2_TEMP_REGSET|SW6306_DCDC2_62368_REGSET|SW6306_DCDC2_CT_REGSET);
     //禁止A口插入检测
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET0, SW6306_INDET0_MSK, SW6306_INDET0_NOA1VBUS|SW6306_INDET0_NOA2VBUS);
-    //A1恢复硬件空载检测；C1通过CC检测真实插拔，保留原空载策略；A2/C2无物理口
+    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET0, SW6306_INDET0_MSK, SW6306_INDET0_NOA2VBUS); /* A1检测打开、A2不检测物理VBUS */
+    //A1恢复VBUS插拔和空载检测；A2留作WLED专用假插入且禁用空载自动关断，C2无物理口
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET1, SW6306_INDET1_MSK, SW6306_INDET1_NOC1NL|SW6306_INDET1_NOC2NL|SW6306_INDET1_NOA2NL);
     //高压时拔出检测电流减半
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET2, SW6306_INDET2_HVHALFNL|SW6306_INDET2_SPNL_MSK, SW6306_INDET2_HVHALFNL|SW6306_INDET2_SPNL_32S);
-    //A1空载检测20mA，A2保持60mA；低电流/WLED计量时可临时屏蔽A1空载关断
+    //A1空载关断门限20mA；A2无物理口，独占假插入且禁用空载检测
     SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_INDET3, SW6306_INDET3_A1_20|SW6306_INDET3_A2_60);
     //端口快充全部使能
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_PORTQC, SW6306_PORTQC_MSK, 0x00);

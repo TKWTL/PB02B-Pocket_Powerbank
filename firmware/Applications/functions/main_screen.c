@@ -72,10 +72,6 @@
  * 往左移要注意别压到方向箭头（箭头盒在 x62..69，实际墨迹居中于 x64..67）。 */
 #define MAIN_BAT_X              65
 
-/* A1 真实负载电流门限（mA）：A1 与 WLED 假插入共用，
- * 空载假插入不会有负载电流，故以电流区分真假插入，见 update_ports()。 */
-#define MAIN_A1_LOAD_MA         20U
-
 /* ETA 无效哨兵：显示 "--H--"。有效秒数限制为 <360000（最多99H59）。 */
 #define MAIN_ETA_INVALID        0xFFFFFFFFUL
 
@@ -143,21 +139,12 @@ static lv_obj_t *make_label(int32_t x, int32_t y, int32_t w, lv_text_align_t ali
 }
 
 /* ---------- BUS 栏：端口状态（第一行） ----------
- * A1 与 WLED 的"假插入"计量通路共用：固件为了让 WLED 电流流经检流电阻进库仑计，
- * 会在开灯期间假插入 A1，此时 A1 通路是打开的但没有负载电流。
- * 所以判据是"通路打开 且 BUS 电流 > MAIN_A1_LOAD_MA"：
- *     通路开 + 无电流 = 假插入 → 不显示 A（避免用户以为插了东西）
- *     通路开 + 有电流 = 真插入 → 正常显示 A
- * C 口则是真实口，充电中或 C1 放电即视为活动。
- *
- * 字符串里的 #RRGGBB ... # 是 LVGL recolor 色码：A 红、C 黄，
- * 由 lv_label_set_recolor(s_port, true) 启用；BUS 两个数值标签也各自启用变色。
- * 色码本身不占显示宽度，但【要算进 buf 容量】。
- * 文案宽度上限 6 字符（48px），超出会被 CLIP 截断。 */
+ * A1为真实USB-A，假插入独占A2且永不显示；不再以BUS电流区分A1真假。
+ * C1保留充电/放电通路判定，端口标签只显示实际连接口。 */
 static void update_ports(void)
 {
     static char buf[32];   /* 最长文案 "#F85050 A#+#F0D040 C#:5V" = 25 字符，留余量 */
-    uint8_t a = SW6306_IsPortA1ON() && SW6306_ReadIBUS() > MAIN_A1_LOAD_MA;
+    uint8_t a = SW6306_IsPortA1ON() != 0U;
     uint8_t c = SW6306_IsCharging() ||
                 (SW6306_IsDischarging() && SW6306_IsPortC1ON());
 
@@ -184,11 +171,11 @@ static void update_ports(void)
  * 电池 ETA 每 10s 更新一次，期间依靠 LVGL 毫秒 tick 递减显示秒数。 */
 static void update_eta(uint32_t bat_uw)
 {
-    /* WLED独占且已确认假A1时，SW6306的放电标志可能仍为0。
+    /* WLED独占且已确认假A2时，SW6306的放电标志可能仍为0。
      * 将其作为电池放电ETA来源；若真实充电正在进行，仍优先按充电计算。 */
     uint8_t mode = SW6306_IsCharging() ? 1U :
                    ((SW6306_IsDischarging() ||
-                     (WLED_AlgoIsOn() && WLED_AlgoOwnsFakeA1())) ? 2U : 0U);
+                     (WLED_AlgoIsOn() && WLED_AlgoOwnsFakeA2())) ? 2U : 0U);
     uint32_t power_mw = (bat_uw + 500U) / 1000U;
     uint32_t now = lv_tick_get(), best = MAIN_ETA_INVALID;
 
@@ -655,7 +642,7 @@ void main_screen_run(app_action_t action)
         menu_open_from_main();
         break;
     case APP_ACTION_ENTER:
-        WLED_AlgoRequestA1On();
+        SW6306_AlgoRequestA1PortEvent(1U);
         break;
     case APP_ACTION_ENTER_DBL:
         WLED_AlgoRequestToggle();
@@ -663,7 +650,7 @@ void main_screen_run(app_action_t action)
     case APP_ACTION_ENTER_HOLD:
         if (s_led_hold_mode == 0U) {
             s_led_hold_mode = WLED_AlgoIsOn() ? 1U : 2U;
-            if (s_led_hold_mode == 2U) WLED_AlgoRequestA1Off();
+            if (s_led_hold_mode == 2U) SW6306_AlgoRequestA1PortEvent(0U);
         }
         if (s_led_hold_mode == 1U && ++s_dim_div >= 8U) {
             s_dim_div = 0U;

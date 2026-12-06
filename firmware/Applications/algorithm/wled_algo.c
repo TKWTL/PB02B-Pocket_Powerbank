@@ -4,7 +4,7 @@
  * Layering:
  *   UI -> request only
  *   wled_algo -> state / policy, reads SW6306 mirror only
- *   load_task -> executes PWM writes and SW6306 A1 insert/remove events
+ *   load_task -> PWM writes; SW6306_task -> A2 synthetic port events
  *   drivers -> hardware access only
  */
 #include "wled_algo.h"
@@ -41,15 +41,12 @@ static uint16_t s_pwm_tick;
 static uint8_t s_pwm_dirty;
 static uint8_t s_path_ok;
 
-/* Fake A1 ownership is explicit: only a port event created by this policy may
- * later be removed by this policy. */
-static uint8_t s_fake_a1_owned;
-static uint8_t s_manual_a1_owned; /* 用户主动开A1；假插入不得删除此通路 */
-static volatile uint8_t s_manual_port_request; /* 1=开A1，2=关A1 */
-static uint8_t s_insert_pending;
-static uint8_t s_remove_pending;
+/* A2独占假插入计量，A1端口命令完全独立。 */
+static uint8_t s_fake_a2_owned;
+static uint8_t s_a2_pending;       /* 0=空闲 1=等待A2插入 2=等待A2移除 */
+static uint8_t s_ports_valid;
+static uint32_t s_seen_ports_seq;
 static uint16_t s_port_wait_ticks;
-static uint16_t s_detach_ticks;
 static uint16_t s_post_off_ticks;
 static wled_port_cmd_t s_port_cmd;
 
@@ -209,9 +206,9 @@ static void wled_take_ui_requests(void)
     taskEXIT_CRITICAL();
 
     if (sos_req != 0U) {
-        /* SOS shares WLED's fake-A1 state machine. WLED -> SOS makes an
+        /* SOS shares WLED's fake-A2 state machine. WLED -> SOS makes an
          * OFF PWM edge, but returns s_level to ON in this same 10ms tick:
-         * the fake A1 stays owned with no remove/reinsert transient.
+         * fake A2 stays owned with no remove/reinsert transient.
          * Use the normal brightness setter for SOS ON to retain its 0%-SOC
          * and NTC shutdown checks; it still feeds the same A1 meter policy.
          * SOS -> OFF leaves s_level=0, so the existing 200ms post-off
@@ -275,137 +272,81 @@ static void wled_pwm_ramp(void)
 
 /************************** WLED 平滑亮度变化算法结束 ***************************/
 
-/************************* WLED 库仑计假A1计量算法开始 **************************/
-/* WLED由独立Boost供电；当没有真实C1/充电通路时，SW6306可能不进入正常放电计量。
- * 因此算法请求“假插入A1”让SW6306保持计量通路，并显式记录ownership：
- * 只有本算法创建并确认的A1才允许主动移除。真实C1或充电通路接管时延迟1s让位；
- * 关灯PWM归零后再保留200ms再拔假A1。算法本身不发I2C，只产生端口命令。
- * 假插入口必须用 A1：实测 A2/C2 无效（芯片只为检测到有负载的口开通路，
- * 本板 A2/C2 无连接器，写 PORTEVT 后 sys_stat 恒为 0）。
- * A1 假插入与真实负载由 UI 用 BUS 电流区分（main_screen.c a1_is_real_load）。 */
+/*************************** WLED 独占A2计量状态机 ***************************/
+/* A2只承担假插入；A1启用真实VBUS插入检测，不再与WLED共享状态。
+ * 端口命令通过load_task投递SW6306_task，只有新鲜且成功的PortStatus数据能确认状态。 */
 static void wled_request_port(wled_port_cmd_t cmd)
 {
     if (s_port_cmd == WLED_PORT_CMD_NONE) s_port_cmd = cmd;
 }
 
-static void wled_update_port_confirmation(uint8_t a1_on)
-{
-    if (s_insert_pending != 0U) {
-        if (a1_on != 0U) {
-            if (s_manual_a1_owned == 0U) s_fake_a1_owned = 1U;
-            s_insert_pending = 0U;
-            s_port_wait_ticks = 0U;
-        } else if (++s_port_wait_ticks >= WLED_FAKE_A1_RETRY_TICKS) {
-            s_insert_pending = 0U;
-            s_port_wait_ticks = 0U;
-        }
-    } else if (s_remove_pending != 0U) {
-        if (a1_on == 0U) {
-            s_fake_a1_owned = 0U;
-            s_remove_pending = 0U;
-            s_port_wait_ticks = 0U;
-        } else if (++s_port_wait_ticks >= WLED_FAKE_A1_RETRY_TICKS) {
-            s_remove_pending = 0U;
-            s_port_wait_ticks = 0U;
-        }
-    }
-}
-
 static void wled_meter_path_tick(void)
 {
-    uint8_t c1_on = (SW6306_IsPortC1ON() != 0U) ? 1U : 0U;
-    uint8_t a1_on = (SW6306_IsPortA1ON() != 0U) ? 1U : 0U;
-    uint8_t charging = (SW6306_IsCharging() != 0U) ? 1U : 0U;
-    uint8_t on = (s_level != 0U) ? 1U : 0U;
-    uint8_t real_path = (c1_on != 0U || charging != 0U) ? 1U : 0U;
-    uint8_t manual_req;
+    uint32_t seq = SW6306_PortReadSequence();
+    uint8_t fresh = (seq != 0U && seq != s_seen_ports_seq);
+    uint8_t a2_on = SW6306_IsPortA2ON() != 0U;
+    uint8_t real_path = (SW6306_IsPortC1ON() != 0U ||
+                         SW6306_IsPortA1ON() != 0U ||
+                         SW6306_IsCharging() != 0U);
+    uint8_t want = (s_level != 0U || s_sos_active != 0U);
 
-    taskENTER_CRITICAL();
-    manual_req = s_manual_port_request;
-    s_manual_port_request = 0U;
-    taskEXIT_CRITICAL();
-
-    wled_update_port_confirmation(a1_on);
-    /* 芯片因空载自行关闭A1后，手动所有权不再保持，防止自动反复插入。 */
-    if (s_manual_a1_owned && !a1_on && !s_insert_pending) s_manual_a1_owned = 0U;
-
-    if (manual_req == 1U) {
-        uint8_t removing = s_remove_pending;
-        s_manual_a1_owned = 1U;
-        s_fake_a1_owned = 0U; /* 已有WLED假A1时无缝转交用户，不再自动拔出 */
-        s_remove_pending = 0U;
-        s_detach_ticks = 0U;
-        s_post_off_ticks = 0U;
-        if (!a1_on || removing) {
-            s_port_cmd = WLED_PORT_CMD_A1_INSERT;
-            s_insert_pending = 1U;
+    if (SW6306_IsInitialized() == 0U) {
+        s_ports_valid = s_a2_pending = s_fake_a2_owned = 0U;
+        s_path_ok = 0U;
+        return;
+    }
+    if (fresh) {
+        s_seen_ports_seq = seq;
+        s_ports_valid = 1U;
+        s_fake_a2_owned = a2_on; /* A2独占：无需区分手动/假插入所有权 */
+        if ((s_a2_pending == 1U && a2_on) ||
+            (s_a2_pending == 2U && !a2_on)) {
+            s_a2_pending = 0U;
             s_port_wait_ticks = 0U;
-        } else if (s_port_cmd == WLED_PORT_CMD_A1_REMOVE) {
-            s_port_cmd = WLED_PORT_CMD_NONE;
         }
-    } else if (manual_req == 2U) {
-        s_manual_a1_owned = 0U;
-        s_fake_a1_owned = 0U;
-        s_insert_pending = 0U;
-        s_remove_pending = 1U;
+    }
+    if (s_a2_pending != 0U &&
+        ++s_port_wait_ticks >= WLED_FAKE_A2_RETRY_TICKS) {
+        s_a2_pending = 0U;
         s_port_wait_ticks = 0U;
-        s_port_cmd = WLED_PORT_CMD_A1_REMOVE;
+        s_ports_valid = 0U; /* 超时后等待新快照，避免无效命令高速循环 */
     }
 
-    if (on != 0U) {
+    if (want) {
         s_post_off_ticks = 0U;
-
-        /* Any already-active SW6306 path is enough for metering. Fake A1 is only
-         * needed when WLED is the sole load. */
-        if (real_path != 0U || a1_on != 0U) {
-            s_path_ok = 1U;
-        } else {
-            s_path_ok = 0U;
-            if (s_insert_pending == 0U && s_remove_pending == 0U) {
-                wled_request_port(WLED_PORT_CMD_A1_INSERT);
-                s_insert_pending = 1U;
+        s_path_ok = (real_path || (s_ports_valid && a2_on)) ? 1U : 0U;
+        if (real_path) {
+            /* C1/A1实口已打开时立即释放假A2；不再等待A1所有权移交。 */
+            if (s_ports_valid && a2_on && s_a2_pending == 0U) {
+                wled_request_port(WLED_PORT_CMD_A2_REMOVE);
+                s_a2_pending = 2U;
                 s_port_wait_ticks = 0U;
             }
-        }
-
-        /* If a real path takes over, release only the fake A1 that we own. */
-        if (s_fake_a1_owned != 0U && real_path != 0U && s_remove_pending == 0U) {
-            if (++s_detach_ticks >= WLED_FAKE_A1_DETACH_TICKS) {
-                wled_request_port(WLED_PORT_CMD_A1_REMOVE);
-                s_remove_pending = 1U;
-                s_port_wait_ticks = 0U;
-                s_detach_ticks = 0U;
-            }
-        } else {
-            s_detach_ticks = 0U;
+        } else if (s_ports_valid && !a2_on && s_a2_pending == 0U) {
+            wled_request_port(WLED_PORT_CMD_A2_INSERT);
+            s_a2_pending = 1U;
+            s_port_wait_ticks = 0U;
         }
         return;
     }
-
     s_path_ok = 1U;
-    s_detach_ticks = 0U;
-
-    /* Off is immediate PWM=0. Keep the fake path for another 200ms so its
-     * current has settled before removing it. */
-    if (s_fake_a1_owned != 0U && s_remove_pending == 0U) {
-        if (s_pwm == 0U) {
-            if (++s_post_off_ticks >= WLED_FAKE_A1_POST_OFF_TICKS) {
-                wled_request_port(WLED_PORT_CMD_A1_REMOVE);
-                s_remove_pending = 1U;
-                s_port_wait_ticks = 0U;
-                s_post_off_ticks = 0U;
-            }
-        } else {
+    /* 关灯后200ms移除A2，不触碰真实A1。 */
+    if (s_ports_valid && a2_on && s_a2_pending == 0U && s_pwm == 0U) {
+        if (++s_post_off_ticks >= WLED_FAKE_A2_POST_OFF_TICKS) {
+            wled_request_port(WLED_PORT_CMD_A2_REMOVE);
+            s_a2_pending = 2U;
+            s_port_wait_ticks = 0U;
             s_post_off_ticks = 0U;
         }
+    } else {
+        s_post_off_ticks = 0U;
     }
 }
-
-/************************* WLED 库仑计假A1计量算法结束 **************************/
+/************************* WLED 独占A2计量状态机结束 **************************/
 
 /************************* WLED 算法调度与状态接口开始 **************************/
 /* load_task以10ms推进快速算法、500ms推进低频兜底保护；
- * PWM与C2端口命令均由load_task取出后执行，读接口只返回RAM状态。 */
+ * PWM由load_task执行，A2假插入由SW6306_task统一执行。 */
 void WLED_AlgoInit(void)
 {
     s_level = 0U;
@@ -421,13 +362,11 @@ void WLED_AlgoInit(void)
     s_pwm_dirty = 1U;
     s_path_ok = 1U;
 
-    s_fake_a1_owned = 0U;
-    s_manual_a1_owned = 0U;
-    s_manual_port_request = 0U;
-    s_insert_pending = 0U;
-    s_remove_pending = 0U;
+    s_fake_a2_owned = 0U;
+    s_a2_pending = 0U;
+    s_ports_valid = 0U;
+    s_seen_ports_seq = 0U;
     s_port_wait_ticks = 0U;
-    s_detach_ticks = 0U;
     s_post_off_ticks = 0U;
     s_port_cmd = WLED_PORT_CMD_NONE;
 
@@ -437,20 +376,6 @@ void WLED_AlgoInit(void)
     s_sos_active = 0U;
     s_sos_off_tick = 0U;
     s_sos_elapsed_ms = 0U;
-}
-
-void WLED_AlgoRequestA1On(void)
-{
-    taskENTER_CRITICAL();
-    s_manual_port_request = 1U;
-    taskEXIT_CRITICAL();
-}
-
-void WLED_AlgoRequestA1Off(void)
-{
-    taskENTER_CRITICAL();
-    s_manual_port_request = 2U;
-    taskEXIT_CRITICAL();
 }
 
 void WLED_AlgoRequestToggle(void)
@@ -540,7 +465,12 @@ void WLED_AlgoTick10ms(void)
         s_pwm_tick = 0U;
     }
 
-    if (s_path_ok == 0U && target != 0U) return;
+    /* C1/A1移除而A2尚未确认时立即停止旧PWM，避免继续消耗未经
+     * SW6306计量的WLED电流；待真实口或新鲜A2状态就绪后再恢复。 */
+    if (s_path_ok == 0U && target != 0U) {
+        if (s_pwm != 0U) wled_set_pwm_now(0U);
+        return;
+    }
     wled_pwm_ramp();
 }
 
@@ -594,19 +524,18 @@ uint8_t WLED_AlgoIsProtectedOff(void)
     return s_protected;
 }
 
-uint8_t WLED_AlgoOwnsFakeA1(void)
+uint8_t WLED_AlgoOwnsFakeA2(void)
 {
-    return s_fake_a1_owned;
+    return s_fake_a2_owned;
 }
 
 /* Read-only interlock for SW6306 idle-port cleanup (called in another task).
- * Include the fake-port handover/confirmation period: even after PWM is off,
- * that A1 still belongs to WLED until its own post-off handler removes it. */
+ * Includes pending A2 confirmations and delayed release after PWM turns off. */
 uint8_t WLED_AlgoMeterBusy(void)
 {
     return (s_level != 0U || s_sos_active != 0U ||
-            s_pwm != 0U || s_fake_a1_owned != 0U ||
-            s_insert_pending != 0U || s_remove_pending != 0U ||
+            s_pwm != 0U || s_fake_a2_owned != 0U ||
+            s_a2_pending != 0U || s_port_cmd != WLED_PORT_CMD_NONE ||
             s_sos_request == 1U || s_toggle_request != 0U) ? 1U : 0U;
 }
 /************************* WLED 算法调度与状态接口结束 **************************/

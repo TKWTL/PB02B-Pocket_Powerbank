@@ -53,6 +53,8 @@ extern int32_t SW6306_AutoOffTimeIndex;
 extern int32_t SW6306_AutoOffThreshold_mA;
 /* 端口快充能力（PORTQC）：不能用于断开5V，1=允许快充。 */
 extern uint8_t SW6306_PortC1InFast, SW6306_PortC1OutFast, SW6306_PortA1OutFast;
+/* C1充放电角色使能：0禁止、1允许；在C1脱离后应用。 */
+extern uint8_t SW6306_C1InputEnable, SW6306_C1OutputEnable;
 void SW6306_AlgoResetAutoOffTimer(void);
 typedef enum {
     SW6306_SPECIAL_NONE = 0,
@@ -101,6 +103,7 @@ void SW6306_AlgoRequestPPSBroadcast(void);
 void SW6306_AlgoRequestUFCSBroadcast(void);
 void SW6306_AlgoRequestPowerApply(void);
 void SW6306_AlgoRequestPortFastChargeApply(void);
+void SW6306_AlgoRequestC1RoleApply(void);
 void SW6306_AlgoRequestRecordFactoryCapacity(void);
 void SW6306_AlgoRequestReinit(void);
 void SW6306_AlgoRequestSpecialToggle(void);
@@ -108,7 +111,8 @@ void SW6306_AlgoRequestTransportMode(void); /* 异步检查端口后才提交PM�
 uint8_t SW6306_AlgoTakeTransportDenied(void); /* UI取拒绝事件一次 */
 uint8_t SW6306_AlgoTransportFinalCheck(void); /* PM总线排空后运输模式最终复核 */
 void SW6306_AlgoNotifyTransportDenied(void); /* 失败路径不触及I2C，仅提示 */
-void SW6306_AlgoRequestA1PortEvent(uint8_t insert); /* load_task转交WLED/手动A1命令 */
+void SW6306_AlgoRequestA1PortEvent(uint8_t insert); /* 真实A1人工命令，不再与WLED共享 */
+void SW6306_AlgoRequestA2PortEvent(uint8_t insert); /* WLED独占A2假插入/移除 */
 void SW6306_AlgoRequestC1Insert(void);
 void SW6306_AlgoRequestC1Remove(void);
 void SW6306_AlgoRequestForceOff(void);

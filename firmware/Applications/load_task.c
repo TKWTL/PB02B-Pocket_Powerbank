@@ -204,7 +204,7 @@ static void data_refresh_all(void)
 }
 
 /* ==================== WLED algorithm executor ====================
- * wled_algo owns brightness/thermal/ramp/fake-A1 state. This task only
+ * wled_algo owns brightness/thermal/ramp/fake-A2 state. This task only
  * advances it and performs the requested hardware operations. */
 static void wled_service_10ms(void)
 {
@@ -215,10 +215,10 @@ static void wled_service_10ms(void)
     WLED_AlgoTick10ms();
 
     cmd = WLED_AlgoTakePortCommand();
-    if (cmd == WLED_PORT_CMD_A1_INSERT) {
-        SW6306_AlgoRequestA1PortEvent(1U);
-    } else if (cmd == WLED_PORT_CMD_A1_REMOVE) {
-        SW6306_AlgoRequestA1PortEvent(0U);
+    if (cmd == WLED_PORT_CMD_A2_INSERT) {
+        SW6306_AlgoRequestA2PortEvent(1U);
+    } else if (cmd == WLED_PORT_CMD_A2_REMOVE) {
+        SW6306_AlgoRequestA2PortEvent(0U);
     }
 
     if (WLED_AlgoTakePwm(&pwm) != 0U) {

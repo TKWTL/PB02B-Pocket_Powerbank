@@ -145,6 +145,8 @@ static const menu_tr_t menu_tr_table[] = {
     /* Settings → PowerBank */
     { "PowerLimit", "功率设置" },
     { "Port Settings", "端口设置" },
+    { "C1 Input Enable", "C口输入使能" },
+    { "C1 Output Enable", "C口输出使能" },
     { "C1 Input Fast", "C口输入快充" },
     { "C1 Output Fast", "C口输出快充" },
     { "A1 Output Fast", "A口输出快充" },
@@ -604,6 +606,13 @@ static const menu_item_t menu_items_auto_output_off[] = {
 };
 MENU_PAGE_("Port Settings", menu_page_auto_output_off, menu_items_auto_output_off);
 
+/* C1功能开关独立于PORTQC快充开关，只有确认C1断开才修改角色寄存器。 */
+static void port_c1_role_apply(menu_item_t *it)
+{
+    (void)it;
+    SW6306_AlgoRequestC1RoleApply();
+}
+
 /* ==================== PowerBank 页（功率设置 → 自动关闭 → 协议组1/2） ====================
  * Battery / SW6306 两个子页已删除：
  *  - 容量学习由 sw6306_algo 固定常开，不再需要用户开关；
@@ -612,6 +621,8 @@ MENU_PAGE_("Port Settings", menu_page_auto_output_off, menu_items_auto_output_of
 static const menu_item_t menu_items_powerbank[] = {
     MENU_ITEM_BACK_("Return"),
     MENU_ITEM_PAGE_("PowerLimit", &menu_page_powerlimit),
+    MENU_ITEM_TOGGLE_("C1 Input Enable", &SW6306_C1InputEnable, "On", "Off", port_c1_role_apply),
+    MENU_ITEM_TOGGLE_("C1 Output Enable", &SW6306_C1OutputEnable, "On", "Off", port_c1_role_apply),
     MENU_ITEM_PAGE_("Port Settings", &menu_page_auto_output_off),
     MENU_ITEM_PAGE_("Protocol#1", &menu_page_protocol1),
     MENU_ITEM_PAGE_("Protocol#2", &menu_page_protocol2),
