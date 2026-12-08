@@ -1369,6 +1369,7 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG); //更新端口状态镜像寄存
 uint32_t SW6306_PortReadSequence(void);   /* PortStatusLoad成功完成一次后递增 */
 uint8_t SW6306_C1PortIdle(void);         /* 仅C1断开，实时I2C检查；失败时返回0 */
 uint8_t SW6306_TransportPortsIdle(void);        //实时读取端口与CC；I2C失败或占用均返回0
+uint8_t SW6306_IsC1Output(void);                //C1通路已打开且作为Source
 uint8_t SW6306_IsPortC1ON(void);                //读取C1口通路是否打开
 uint8_t SW6306_IsPortC2ON(void);                //读取C2口通路是否打开
 uint8_t SW6306_IsPortA1ON(void);                //读取A1口通路是否打开

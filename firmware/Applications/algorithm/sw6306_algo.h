@@ -48,7 +48,7 @@ extern sw6306_algo_config_t SW6306_AlgoConfig;
  * 空闲超时改为编译期宏，定义在 sw6306_algo.c 内（退出判据与剩余时间显示
  * 必须始终一致，故不做成可改的 RAM 变量）。 */
 extern uint16_t SW6306_LowCurrentThreshold_mA;
-/* 软件整机空载全关为可选回退机制，默认禁用；优先A1硬件空载检测。 */
+/* MCU 按 BUS 总电流判断普通空载，默认 60s、12mA。 */
 extern int32_t SW6306_AutoOffTimeIndex;
 extern int32_t SW6306_AutoOffThreshold_mA;
 /* 端口快充能力（PORTQC）：不能用于断开5V，1=允许快充。 */
@@ -85,7 +85,7 @@ typedef struct {
     uint8_t event0, system, discharge, charge, extra; /* last raw snapshot */
 } sw6306_fault_view_t;
 typedef struct {
-    uint8_t code;       /* E01..E13故障；N01..N04使用100..103：学习/小电流/充满/UVLO */
+    uint8_t code;       /* E01..E13故障；N01..N04使用100..103：学习/保留/充满/UVLO */
     uint8_t severity;
 } sw6306_notice_t;
 void SW6306_AlgoGetFaultView(sw6306_fault_view_t *out);

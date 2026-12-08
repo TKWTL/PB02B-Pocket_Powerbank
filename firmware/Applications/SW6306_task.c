@@ -9,8 +9,7 @@ static void sw6306_update_sleep_block(void)
 
     /* A low-current idle load must not put the MCU/SW6306 to sleep. */
     pm_api_set_sleep_block(PM_BLOCK_LOW_CURRENT,
-        SW6306_AlgoGetSpecialMode() == SW6306_SPECIAL_LOW_CURRENT ||
-        SW6306_IsLowCurrentMode() != 0U);
+        SW6306_AlgoGetSpecialMode() == SW6306_SPECIAL_LOW_CURRENT);
 
     /* C1/A1是实际USB口；A2专用于WLED计量，工作时也需保持RUN。 */
     port_on = (SW6306_IsPortC1ON() != 0 || SW6306_IsPortA1ON() != 0 ||
@@ -19,7 +18,7 @@ static void sw6306_update_sleep_block(void)
     bus_active = (SW6306_ReadVBUS() > 4000 && SW6306_ReadIBUS() > 50) ? 1 : 0;
 
     /* 端口一旦打开就持续保持RUN，避免无负载30s休眠时LPSet改变通路。
-     * 空载由用户PWR长按主动断开；没有输出口时仍允许30s后睡眠。 */
+     * 空载由 MCU 计时移除输出口；没有输出口时仍允许30s后睡眠。 */
     if (port_on != 0 || bus_active != 0) {
         pm_api_set_sleep_block(PM_BLOCK_SW6306_LOAD, 1);
         pm_api_refresh_idle();

@@ -93,7 +93,6 @@ static const menu_tr_t menu_tr_table[] = {
     { "TEMP LIMIT", "温度限制" },
     { "POWER PROTECT", "功率保护" },
     { "CAP LEARN DONE", "容量学习完成" },
-    { "LOW CURRENT ERROR", "小电流模式异常" },
     { "CHARGE COMPLETE", "充电完成" },
     { "DISCHARGE UVLO", "放电欠压截止" },
     /* Status → Battery */
@@ -596,8 +595,17 @@ static void port_fast_apply(menu_item_t *it)
     (void)it;
     SW6306_AlgoRequestPortFastChargeApply();
 }
+/* C1功能开关独立于PORTQC快充开关，只有确认C1断开才修改角色寄存器。 */
+static void port_c1_role_apply(menu_item_t *it)
+{
+    (void)it;
+    SW6306_AlgoRequestC1RoleApply();
+}
+
 static const menu_item_t menu_items_auto_output_off[] = {
     MENU_ITEM_BACK_("Return"),
+    MENU_ITEM_TOGGLE_("C1 Input Enable", &SW6306_C1InputEnable, "On", "Off", port_c1_role_apply),
+    MENU_ITEM_TOGGLE_("C1 Output Enable", &SW6306_C1OutputEnable, "On", "Off", port_c1_role_apply),
     MENU_ITEM_TOGGLE_("C1 Input Fast", &SW6306_PortC1InFast, "On", "Off", port_fast_apply),
     MENU_ITEM_TOGGLE_("C1 Output Fast", &SW6306_PortC1OutFast, "On", "Off", port_fast_apply),
     MENU_ITEM_TOGGLE_("A1 Output Fast", &SW6306_PortA1OutFast, "On", "Off", port_fast_apply),
@@ -605,13 +613,6 @@ static const menu_item_t menu_items_auto_output_off[] = {
     MENU_ITEM_VALUE_("Idle Threshold", &SW6306_AutoOffThreshold_mA, 0, 100, 4, "mA", auto_off_apply),
 };
 MENU_PAGE_("Port Settings", menu_page_auto_output_off, menu_items_auto_output_off);
-
-/* C1功能开关独立于PORTQC快充开关，只有确认C1断开才修改角色寄存器。 */
-static void port_c1_role_apply(menu_item_t *it)
-{
-    (void)it;
-    SW6306_AlgoRequestC1RoleApply();
-}
 
 /* ==================== PowerBank 页（功率设置 → 自动关闭 → 协议组1/2） ====================
  * Battery / SW6306 两个子页已删除：
@@ -621,8 +622,6 @@ static void port_c1_role_apply(menu_item_t *it)
 static const menu_item_t menu_items_powerbank[] = {
     MENU_ITEM_BACK_("Return"),
     MENU_ITEM_PAGE_("PowerLimit", &menu_page_powerlimit),
-    MENU_ITEM_TOGGLE_("C1 Input Enable", &SW6306_C1InputEnable, "On", "Off", port_c1_role_apply),
-    MENU_ITEM_TOGGLE_("C1 Output Enable", &SW6306_C1OutputEnable, "On", "Off", port_c1_role_apply),
     MENU_ITEM_PAGE_("Port Settings", &menu_page_auto_output_off),
     MENU_ITEM_PAGE_("Protocol#1", &menu_page_protocol1),
     MENU_ITEM_PAGE_("Protocol#2", &menu_page_protocol2),

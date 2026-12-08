@@ -25,7 +25,6 @@
 #define SW6306_CMD_RECORD_FACTORY (1U << 5)
 #define SW6306_CMD_REINIT         (1U << 6)
 #define SW6306_CMD_LEARN_REARM    (1U << 7)
-#define SW6306_CMD_LOW_CURRENT    (1U << 8)
 #define SW6306_CMD_UNUSED_REMOVE  (1U << 9)
 #define SW6306_CMD_C1_INSERT      (1U << 10)
 #define SW6306_CMD_FORCE_OFF      (1U << 11)
@@ -64,15 +63,13 @@ static volatile uint8_t s_special_toggle_req;
 static volatile sw6306_special_mode_t s_special_mode;
 static volatile uint8_t s_a1_port_request; /* 真实A1人工插入/拔出 */
 static volatile uint8_t s_a2_port_request; /* WLED独占A2假插入/拔出 */
-static uint8_t s_a1_auto_off = 0xFFU; /* 0/1为已应用值，0xFF强制重配置 */
 static uint32_t s_last_high_load_tick;
 static uint8_t s_slow_stop_count;
-static uint8_t s_lc_verify_pending, s_lc_retry_count;
 
 /* RAM-only parameters; not written to NVM. */
 uint16_t SW6306_LowCurrentThreshold_mA = 80U;
 /* 5s,10s,30s,1min(default),5min,15min,30min,Disabled. */
-int32_t SW6306_AutoOffTimeIndex = 7; /* 硬件A1空载关断为主；软件全关仅手动启用 */
+int32_t SW6306_AutoOffTimeIndex = 3;
 int32_t SW6306_AutoOffThreshold_mA = 12;
 static const uint16_t s_auto_off_seconds[7] = {5U,10U,30U,60U,300U,900U,1800U};
 static uint32_t s_auto_off_start;
@@ -174,7 +171,6 @@ const char *SW6306_AlgoNoticeText(uint8_t code)
     case 12: return "TEMP LIMIT";
     case 13: return "POWER PROTECT";
     case 100: return "CAP LEARN DONE";
-    case 101: return "LOW CURRENT ERROR";
     case 102: return "CHARGE COMPLETE";
     case 103: return "DISCHARGE UVLO";
     default: return "NO FAULT";
@@ -349,30 +345,10 @@ void SW6306_AlgoLoadStep(void)
     case 0U:
         SW6306_ADCLoad();
         break;
-    case 1U: {
-        uint32_t before = SW6306_StatusReadSequence();
-        uint8_t expected;
+    case 1U:
         SW6306_StatusLoad();
-        expected = (s_special_mode == SW6306_SPECIAL_LOW_CURRENT) ? 1U : 0U;
-        if (s_lc_verify_pending != 0U && SW6306_StatusReadSequence() != before) {
-            if ((SW6306_IsLowCurrentMode() != 0U) == (expected != 0U)) {
-                s_lc_verify_pending = 0U;
-                s_lc_retry_count = 0U;
-            } else if (s_lc_retry_count < 2U) {
-                ++s_lc_retry_count;
-                sw6306_algo_set_command(SW6306_CMD_LOW_CURRENT);
-            } else {
-                s_lc_verify_pending = 0U;
-                sw6306_fault_offer_notice(101U, 2U);
-                if (expected != 0U) {
-                    s_special_mode = SW6306_SPECIAL_NONE;
-                    sw6306_algo_set_command(SW6306_CMD_LOW_CURRENT | SW6306_CMD_POWER);
-                }
-            }
-        }
         SW6306_NTCTempLoad();
         break;
-    }
     case 2U:
         SW6306_PortStatusLoad();
         break;
@@ -481,10 +457,8 @@ void SW6306_AlgoInit(void)
     s_fault = (sw6306_fault_view_t){0};
     s_transport_denied = 0U;
     s_a1_port_request = s_a2_port_request = 0U;
-    s_a1_auto_off = 0xFFU;
     s_special_toggle_req = 0U;
     s_slow_stop_count = 0U;
-    s_lc_verify_pending = s_lc_retry_count = 0U;
     SW6306_AlgoResetAutoOffTimer();
     s_last_high_load_tick = xTaskGetTickCount();
 
@@ -584,22 +558,25 @@ void SW6306_AlgoUpdate(void)
 
 
 /*************************** 小电流与慢充策略开始 *******************************/
-/* UI requests stay in RAM; this runs in SW6306_task. Low current ends after
- * 1h without IBUS>80mA. Slow charge halves current configured input power. */
-/* Only the SW6306 task invokes this service; elapsed time uses FreeRTOS ticks.
- * 小电流模式、充电和独立的WLED假A2计量需求均不触发软件自动全关。 */
+/* 仅移除实际输出口，保留 C1 输入和 WLED 独占的 A2。 */
+static void sw6306_remove_idle_outputs(void)
+{
+    if (SW6306_IsPortA1ON()) SW6306_PortA1Remove();
+    if (SW6306_IsC1Output()) SW6306_PortC1Remove();
+}
+
 static void sw6306_auto_off_tick(uint32_t now)
 {
     int32_t idx = SW6306_AutoOffTimeIndex;
     if (idx < 0 || idx >= 7 ||
         s_special_mode == SW6306_SPECIAL_LOW_CURRENT ||
         SW6306_IsCharging() || WLED_AlgoIsOn() || WLED_AlgoOwnsFakeA2() ||
-        (!SW6306_IsPortA1ON() && !SW6306_IsPortC1ON()) ||
+        (!SW6306_IsPortA1ON() && !SW6306_IsC1Output()) ||
         SW6306_ReadIBUS() > (uint16_t)SW6306_AutoOffThreshold_mA) {
         SW6306_AlgoResetAutoOffTimer();
         return;
     }
-    if (s_auto_off_fired) return;  /* Avoid repeated ForceOff while port mirror is stale. */
+    if (s_auto_off_fired) return;  /* Avoid repeated removal while port mirror is stale. */
     if (!s_auto_off_running) {
         s_auto_off_start = now;
         s_auto_off_running = 1U;
@@ -607,7 +584,7 @@ static void sw6306_auto_off_tick(uint32_t now)
                pdMS_TO_TICKS((uint32_t)s_auto_off_seconds[idx] * 1000U)) {
         s_auto_off_fired = 1U;
         s_auto_off_running = 0U;
-        sw6306_algo_set_command(SW6306_CMD_FORCE_OFF);
+        sw6306_remove_idle_outputs();
     }
 }
 
@@ -639,16 +616,23 @@ void SW6306_AlgoService100ms(void)
         } else {
             if (SW6306_ReadIBUS() > SW6306_LowCurrentThreshold_mA) s_last_high_load_tick = now;
             if ((uint32_t)(now - s_last_high_load_tick) >=
-                pdMS_TO_TICKS(SW6306_LOW_CURRENT_TIMEOUT_MS)) next = SW6306_SPECIAL_NONE;
+                pdMS_TO_TICKS(SW6306_LOW_CURRENT_TIMEOUT_MS)) {
+                sw6306_remove_idle_outputs();
+                next = SW6306_SPECIAL_NONE;
+            }
         }
     }
 
     if (next != s_special_mode) {
+        if (next == SW6306_SPECIAL_LOW_CURRENT &&
+            !SW6306_IsPortA1ON() && !SW6306_IsPortC1ON()) {
+            SW6306_AlgoRequestA1PortEvent(1U);
+        }
+        if (next == SW6306_SPECIAL_SLOW_CHARGE || s_special_mode == SW6306_SPECIAL_SLOW_CHARGE)
+            sw6306_algo_set_command(SW6306_CMD_POWER);
         s_special_mode = next;
-        s_lc_verify_pending = s_lc_retry_count = 0U;
         s_slow_stop_count = 0U;
         s_last_high_load_tick = now;
-        sw6306_algo_set_command(SW6306_CMD_POWER | SW6306_CMD_LOW_CURRENT);
     }
     sw6306_auto_off_tick(now);
 }
@@ -693,7 +677,6 @@ void SW6306_AlgoProcessCommands(void)
     uint16_t retry = 0U; /* 包含bit14/15的延期命令，不能截断成uint8_t */
     uint8_t a1_event, a2_event;
 
-    /* A1真实端口空载关断与WLED-A2不再关联。 */
     if (cmd & SW6306_CMD_REINIT) {
         SW6306_AlgoInvalidateDischargeSession();
         SW6306_MarkUninitialized();
@@ -704,15 +687,6 @@ void SW6306_AlgoProcessCommands(void)
         /* Configuration commands survive until the task has reinitialized the device. */
         sw6306_algo_restore_commands(cmd);
         return;
-    }
-
-    /* WLED仅使用A2，A1只在低电流模式期间关闭硬件空载判定。 */
-    {
-        uint8_t enable = (s_special_mode != SW6306_SPECIAL_LOW_CURRENT) ? 1U : 0U;
-        if (enable != s_a1_auto_off) {
-            SW6306_A1AutoOffSet(enable);
-            s_a1_auto_off = enable;
-        }
     }
 
     /* 厂商不允许在快充会话中直接关闭协议/端口快充。将变更保留至端口真正空闲。
@@ -786,10 +760,6 @@ void SW6306_AlgoProcessCommands(void)
         SW6306_SetMaxInputPower(input_w);
     }
 
-    if (cmd & SW6306_CMD_LOW_CURRENT) {
-        SW6306_SetLowCurrentMode(s_special_mode == SW6306_SPECIAL_LOW_CURRENT);
-        s_lc_verify_pending = 1U;
-    }
     /* 仅C2无连接器需固定移除；A2由WLED状态机独占控制。 */
     if (cmd & SW6306_CMD_UNUSED_REMOVE) SW6306_PortC2Remove();
     if (cmd & SW6306_CMD_LEARN_ENABLE) {
@@ -822,8 +792,13 @@ void SW6306_AlgoProcessCommands(void)
     a2_event = s_a2_port_request;
     s_a1_port_request = s_a2_port_request = 0U;
     taskEXIT_CRITICAL();
+    if (a1_event != 0U) SW6306_AlgoResetAutoOffTimer();
     if (a1_event == 1U) SW6306_PortA1Insert();
-    else if (a1_event == 2U) SW6306_PortA1Remove();
+    else if (a1_event == 2U) {
+        SW6306_PortA1Remove();
+        if (s_special_mode == SW6306_SPECIAL_LOW_CURRENT && !SW6306_IsC1Output())
+            s_special_mode = SW6306_SPECIAL_NONE;
+    }
     if (a2_event == 1U) SW6306_PortA2Insert();
     else if (a2_event == 2U) SW6306_PortA2Remove();
 
@@ -832,7 +807,7 @@ void SW6306_AlgoProcessCommands(void)
         if (cmd & SW6306_CMD_FORCE_OFF) {
             if (s_special_mode != SW6306_SPECIAL_NONE) {
                 s_special_mode = SW6306_SPECIAL_NONE;
-                sw6306_algo_set_command(SW6306_CMD_POWER | SW6306_CMD_LOW_CURRENT);
+                sw6306_algo_set_command(SW6306_CMD_POWER);
             }
             SW6306_ForceOff();
         } else if (cmd & SW6306_CMD_C1_REMOVE) {
@@ -840,7 +815,6 @@ void SW6306_AlgoProcessCommands(void)
             if (s_special_mode == SW6306_SPECIAL_LOW_CURRENT &&
                 SW6306_IsPortA1ON() == 0U) {
                 s_special_mode = SW6306_SPECIAL_NONE;
-                sw6306_algo_set_command(SW6306_CMD_POWER | SW6306_CMD_LOW_CURRENT);
             }
         } else {
             SW6306_PortC1Insert(); /* 仅C1为Source时有效；正常CC插拔仍由芯片自治 */
@@ -868,8 +842,6 @@ void SW6306_AlgoOnDriverReinitialized(void)
     s_load_phase = 0U;
     s_capacity_cycle = 1U;
     SW6306_AlgoResetAutoOffTimer();
-    s_a1_auto_off = 0xFFU;
-    s_lc_verify_pending = s_lc_retry_count = 0U;
     /* 芯片独立复位后旧的W1C边沿及充满/UVLO关断状态不再可靠；
      * 清判定状态，但保留RAM最近故障和累计故障次数。 */
     s_fault_seen_seq = 0U;
@@ -879,7 +851,6 @@ void SW6306_AlgoOnDriverReinitialized(void)
     sw6306_algo_set_command(SW6306_CMD_PROTOCOL |
                             SW6306_CMD_POWER |
                             SW6306_CMD_LEARN_ENABLE |
-                            SW6306_CMD_LOW_CURRENT |
                             SW6306_CMD_PORT_QC |
                  SW6306_CMD_C1_ROLE |
                             SW6306_CMD_UNUSED_REMOVE);

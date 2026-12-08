@@ -30,9 +30,10 @@
   阻值档位选错可能导致过早限流、BOOST掉压或保护边界偏离。
 - 驱动初始化：RDCEN+LEARNEN默认开启，不清LEARN_END；KEY0启用RDPORT+REGSET，
   KEY1启用A1+LPOFF+DCFF。MCU按键单/双击由应用层另行处理。
-- 端口空载定时由 sw6306_algo.c 完成，默认60s、BUS<=12mA；超时在
-  SW6306_task 中调用 ForceOff。可在Settings/PowerBank/Auto Output Off
-  调整5s至30min或禁用，阈值0~100mA每步4mA。小电流模式、充电或WLED期间免检。
+- 关闭芯片空载检测。普通模式由 MCU 在 BUS 总电流连续 60s 不超过 12mA 时移除
+  正在输出的 A1/C1，充电或 WLED 工作时暂停。端口设置可调时间及门限。
+- 小电流模式由 MCU 管理，无输出时开启 A1。BUS 电流连续 60min 不超过
+  80mA 时移除输出口，手动退出恢复普通计时。A2 仅供 WLED 计量。
 - I²C整组读取连续失败5次将设备标记为未初始化，下轮 SW6306_task 重新Init并
   恢复算法配置；一次完整成功清零计数。ADC单通道读错仅保留最后的有效镜像。
 - 移植时需提供 bsp_i2c 的读写、互斥锁，按不同电芯修改充放电电流与功率边界；
