@@ -1027,9 +1027,8 @@ void SW6306_AlgoPmSuspend(void *ctx)
     (void)ctx;
 
     if (pm_api_transport_mode_requested() != 0U) {
-        /* 新硬件IO控制外部断电锁存：仅置SW6306 IO高电平，随后将立即失电。
-         * 不再发送ForceOff/LPSet；其余I2C设备应先完成suspend。 */
-        SW6306_IO1Set(1U);
+        /* 其它 I2C 设备挂起后，拉高 SW6306 的 WLED 脚触发外部断电锁存。 */
+        SW6306_WLEDSet(1U);
     } else {
         SW6306_LPSet();
     }

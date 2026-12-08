@@ -201,7 +201,7 @@ struct SW6306_StatusTypedef
 #define SW6306_CTRG_WREN                0x24U//写寄存器使能与高位地址
 #define SW6306_CTRG_INT_EN              0x25U//中断源使能
 #define SW6306_CTRG_MODE                0x28U//模式设置
-#define SW6306_CTRG_IOCTL               0x29U//IO0与IRQ脚模式控制
+#define SW6306_CTRG_IOCTL               0x29U//IO1与IRQ脚模式控制
 
 #define SW6306_STRG_FAULT1              0x2AU//异常事件指示0
 #define SW6306_STRG_FAULT2              0x2BU//异常事件指示1
@@ -495,8 +495,8 @@ struct SW6306_StatusTypedef
 #define SW6306_MODE_BLUTHON         0x02U//进入小电流模式（先写0再写1）
 #define SW6306_MODE_MPPTON          0x01U//打开MPPT充电
 
-//0x29  SW6306_CTRG_IOCTL           IO0与IRQ脚模式控制
-#define SW6306_IO1ON                0x04U//IO0脚控制
+//0x29  SW6306_CTRG_IOCTL           IO1与IRQ脚模式控制
+#define SW6306_IO1ON                0x04U//IO1脚控制
 #define SW6306_IRQ0                 0x00U//IRQ脚模式控制：LED/数码管工作时持续拉低
 #define SW6306_IRQ1                 0x01U//IRQ脚模式控制：中断事件使能且发生后，发送10mS低电平脉冲
 #define SW6306_IRQ2                 0x02U//IRQ脚模式控制：中断事件使能且发生后，持续拉低直到对应中断标志位清除 
