@@ -10,14 +10,19 @@
 /* 同一SW6306实例的寄存器组连续I²C失败次数。 */
 static struct SW6306_StatusTypedef SW6306_Status;//SW6306状态全局变量
 
+/* 页状态只在持有总线锁时切换。上电或失去同步时先归低页。 */
+typedef enum { SW_PAGE_UNKNOWN, SW_PAGE_LOW, SW_PAGE_HIGH } sw6306_page_t;
+static sw6306_page_t s_page;
 static uint8_t s_i2c_fail_groups;
 /* 每次StatusLoad完整读成功才递增；SW6306任务靠序号排除旧镜像。 */
 static uint32_t s_status_read_seq;
 static void sw6306_i2c_failed(void)
 {
     if (s_i2c_fail_groups < SW6306_I2C_FAILURE_LIMIT) ++s_i2c_fail_groups;
-    if (s_i2c_fail_groups >= SW6306_I2C_FAILURE_LIMIT)
+    if (s_i2c_fail_groups >= SW6306_I2C_FAILURE_LIMIT) {
+        s_page = SW_PAGE_UNKNOWN;
         SW6306_Status.initialized = 0U;
+    }
 }
 static void sw6306_i2c_succeeded(void) { s_i2c_fail_groups = 0U; }
 
@@ -47,73 +52,84 @@ static float sw6306_batt_scale_set(void)
 
 
 /*******************************基本操作区*************************************/
+static sw6306_page_t sw6306_reg_page(uint16_t reg)
+{
+    return reg > 0xFFU ? SW_PAGE_HIGH : SW_PAGE_LOW;
+}
+
+static uint8_t sw6306_switch_page(sw6306_page_t target)
+{
+    uint8_t value = target == SW_PAGE_HIGH ? 0x81U : 0U;
+    uint16_t reg = target == SW_PAGE_HIGH ? SW6306_CTRG_WREN : SW6306_CTRG_LREGSET;
+    s_page = SW_PAGE_UNKNOWN;
+    if (SW6306_I2C_Transmit(SW6306_I2C_ADDR, reg, &value, 1U, &SW6306_Status.flag) != I2C_OK)
+        return 0U;
+    vTaskDelay(pdMS_TO_TICKS(2U)); /* 1 kHz 下满足切页后至少 50 us */
+    s_page = target;
+    return 1U;
+}
+
+static uint8_t sw6306_select_page(uint16_t reg)
+{
+    sw6306_page_t target = sw6306_reg_page(reg);
+    if (s_page == SW_PAGE_UNKNOWN && !sw6306_switch_page(SW_PAGE_LOW)) return 0U;
+    if (s_page == target) return 1U;
+    if (target == SW_PAGE_HIGH && !SW6306_Status.unlocked) return 0U;
+    return sw6306_switch_page(target);
+}
+
+SW6306_RET SW6306_RegsetSwitch(SW6306_ARGS(uint16_t regset))
+{
+    SW6306_FUNC_BEGIN;
+    (void)sw6306_select_page(regset);
+    SW6306_FUNC_END;
+}
+
+/* 切页失败时禁止按低八位地址访问错误页。 */
+static uint8_t sw6306_write_reg(uint16_t reg, uint8_t data)
+{
+    return s_page == sw6306_reg_page(reg) &&
+           SW6306_I2C_Transmit(SW6306_I2C_ADDR, reg, &data, 1U, &SW6306_Status.flag) == I2C_OK;
+}
+
+static uint8_t sw6306_read_reg(uint16_t reg, uint8_t *data, uint16_t len)
+{
+    return s_page == sw6306_reg_page(reg) &&
+           SW6306_I2C_Receive(SW6306_I2C_ADDR, reg, data, len, &SW6306_Status.flag) == I2C_OK;
+}
+
 SW6306_RET SW6306_ByteWrite(SW6306_ARGS(uint16_t reg, uint8_t data))
 {
     SW6306_FUNC_BEGIN;
-    SW6306_Status.sendbuf[0] = data;
-    SW6306_EXEC(SW6306_I2C_Transmit(SW6306_I2C_ADDR, reg, (uint8_t*)SW6306_Status.sendbuf, 1, (uint8_t*)&SW6306_Status.flag));
-    SW6306_UNTIL(SW6306_Status.flag);
+    (void)sw6306_write_reg(reg, data);
     SW6306_FUNC_END;
 }
 
 SW6306_RET SW6306_ByteRead(SW6306_ARGS(uint16_t reg, volatile uint8_t *data))
 {
     SW6306_FUNC_BEGIN;
-    SW6306_EXEC(SW6306_I2C_Receive(SW6306_I2C_ADDR, reg, (uint8_t*)data, 1, (uint8_t*)&SW6306_Status.flag));
-    SW6306_UNTIL(SW6306_Status.flag);
+    (void)sw6306_read_reg(reg, (uint8_t *)data, 1U);
     SW6306_FUNC_END;
 }
 
 SW6306_RET SW6306_BytesRead(SW6306_ARGS(uint16_t reg, uint8_t *pdata, uint16_t len))
 {
     SW6306_FUNC_BEGIN;
-    SW6306_EXEC(SW6306_I2C_Receive(SW6306_I2C_ADDR, reg, pdata, len, (uint8_t*)&SW6306_Status.flag));
-    SW6306_UNTIL(SW6306_Status.flag);
+    (void)sw6306_read_reg(reg, pdata, len);
     SW6306_FUNC_END;
 }
 
-                
-/*SW6306寄存器组切换
-/通过读取版本寄存器(0x01)的值来确定目前采用的寄存器组，并进行切换
-/读出0x01时为0x00~0xFF，其他值则为0x100~0x1FF
-*/
-SW6306_RET SW6306_RegsetSwitch(SW6306_ARGS(uint16_t regset))
+static uint8_t sw6306_modify_reg(uint16_t reg, uint8_t mask, uint8_t data)
 {
-    SW6306_FUNC_BEGIN;
-    SW6306_SPAWN_ARGS(SW6306_ByteRead, SW6306_STRG_REV, SW6306_Status.sendbuf);
-    if(regset > 0xFFU)
-    {
-        if(SW6306_Status.sendbuf[0] == 0x01)//需要读写高位地址但目前是低地址
-        {
-            SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_WREN,0x81);
-#ifndef SW6306_USE_PROTOTHREAD
-            vTaskDelay(pdMS_TO_TICKS(2U)); /* >=50us */
-#endif
-        }
-    }
-    else
-    {
-        if(SW6306_Status.sendbuf[0] != 0x01)//需要读写低位地址但目前是高地址
-        {
-            SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_LREGSET,0x00);
-#ifndef SW6306_USE_PROTOTHREAD
-            vTaskDelay(pdMS_TO_TICKS(2U)); /* >=50us */
-#endif
-        }
-    }
-    SW6306_FUNC_END;
+    uint8_t old;
+    if (!sw6306_read_reg(reg, &old, 1U)) return 0U;
+    return sw6306_write_reg(reg, (old & ~mask) | (data & mask));
 }
 
-/*SW6306修改对应寄存器的特定位，不对寄存器组作检查
-/遵循读-修改-写的顺序
-/将mask中为1的位按data中的对应位修改成1或0，mask中为0的位不被修改
-*/
 SW6306_RET SW6306_ByteModify(SW6306_ARGS(uint16_t reg, uint8_t mask, uint8_t data))
 {
     SW6306_FUNC_BEGIN;
-    SW6306_SPAWN_ARGS(SW6306_ByteRead, reg, SW6306_Status.sendbuf);
-    SW6306_Status.sendbuf[0] = (SW6306_Status.sendbuf[0] &(~mask)) | (data & mask);
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, reg, SW6306_Status.sendbuf[0]);
+    (void)sw6306_modify_reg(reg, mask, data);
     SW6306_FUNC_END;
 }
 
@@ -131,7 +147,7 @@ static void sw6306_adc_read_raw(uint8_t ch, sw6306_adc_slot_t *slot)
 {
     uint16_t raw = 0U;
     SW6306_ByteWrite(SW6306_CTRG_ADC_SET, ch);
-    if(SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_ADCL, (uint8_t*)&raw, 2, (uint8_t*)&SW6306_Status.flag) != I2C_OK)
+    if(!sw6306_read_reg(SW6306_STRG_ADCL, (uint8_t*)&raw, 2))
     {
         slot->ok = 0U;               /* 本通道读失败（I2C 层已整笔重试过） */
         return;
@@ -284,11 +300,11 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG)//更新端口状态镜像寄存�
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_STRG_NOLOAD);//切换低地址
-    if(SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_NOLOAD, &t[0], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_SYS_STAT, &t[1], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_TYPEC, &t[2], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_TYPEA_QCIN, &t[3], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_PORT_STA, &t[4], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK)
+    if(!sw6306_read_reg(SW6306_STRG_NOLOAD, &t[0], 1)
+       || !sw6306_read_reg(SW6306_STRG_SYS_STAT, &t[1], 1)
+       || !sw6306_read_reg(SW6306_STRG_TYPEC, &t[2], 1)
+       || !sw6306_read_reg(SW6306_STRG_TYPEA_QCIN, &t[3], 1)
+       || !sw6306_read_reg(SW6306_STRG_PORT_STA, &t[4], 1))
     {
         sw6306_i2c_failed();   /* 已重试仍失败，累计整组故障 */
         SW6306_MUTEX_GIVE;
@@ -317,12 +333,9 @@ uint8_t SW6306_C1PortIdle(void)
     if (!SW6306_IsInitialized()) return 0U;
     SW6306_MUTEX_TAKE;
     SW6306_RegsetSwitch(SW6306_STRG_SYS_STAT);
-    if (SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_SYS_STAT,
-                           &sys, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK ||
-        SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_TYPEC,
-                           &typec, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK ||
-        SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_PORT_STA,
-                           &port, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK) {
+    if (!sw6306_read_reg(SW6306_STRG_SYS_STAT, &sys, 1) ||
+        !sw6306_read_reg(SW6306_STRG_TYPEC, &typec, 1) ||
+        !sw6306_read_reg(SW6306_STRG_PORT_STA, &port, 1)) {
         SW6306_MUTEX_GIVE;
         return 0U;
     }
@@ -344,9 +357,9 @@ uint8_t SW6306_TransportPortsIdle(void)
     if (!SW6306_IsInitialized()) return 0U;
     SW6306_MUTEX_TAKE;
     SW6306_RegsetSwitch(SW6306_STRG_SYS_STAT);
-    if (SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_SYS_STAT, &sys, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK ||
-        SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_TYPEC, &typec, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK ||
-        SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_PORT_STA, &port, 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK) {
+    if (!sw6306_read_reg(SW6306_STRG_SYS_STAT, &sys, 1) ||
+        !sw6306_read_reg(SW6306_STRG_TYPEC, &typec, 1) ||
+        !sw6306_read_reg(SW6306_STRG_PORT_STA, &port, 1)) {
         SW6306_MUTEX_GIVE;
         return 0U;
     }
@@ -480,14 +493,14 @@ SW6306_RET SW6306_StatusLoad(SW6306_NOARG)//将SW6306的各种状态读取到镜
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_STRG_MODE);//切换低地址
-    if(SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_MODE, &t[0], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_DISPLAY, &t[1], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_FAULT0, &t[2], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_SYS_STAT, &t[3], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_NTC_CURR, &t[4], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_FAULT1, &t[5], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_FAULT2, &t[6], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_FAULT3, &t[7], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK)
+    if(!sw6306_read_reg(SW6306_STRG_MODE, &t[0], 1)
+       || !sw6306_read_reg(SW6306_STRG_DISPLAY, &t[1], 1)
+       || !sw6306_read_reg(SW6306_STRG_FAULT0, &t[2], 1)
+       || !sw6306_read_reg(SW6306_STRG_SYS_STAT, &t[3], 1)
+       || !sw6306_read_reg(SW6306_STRG_NTC_CURR, &t[4], 1)
+       || !sw6306_read_reg(SW6306_STRG_FAULT1, &t[5], 1)
+       || !sw6306_read_reg(SW6306_STRG_FAULT2, &t[6], 1)
+       || !sw6306_read_reg(SW6306_STRG_FAULT3, &t[7], 1))
     {
         sw6306_i2c_failed();   /* 已重试仍失败，累计整组故障 */
         SW6306_MUTEX_GIVE;
@@ -636,11 +649,11 @@ SW6306_RET SW6306_CapacityLoad(SW6306_NOARG)//更新容量与库仑计镜像寄�
     SW6306_MUTEX_TAKE;
 
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_STRG_BATLVL_DISPLAY);
-    if(SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_BATLVL_DISPLAY, &t[0], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_LEARN, &t[1], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_CTRG_GAUGE_MCAPL, &t[2], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_CTRG_GAUGE_MCAPH, &t[3], 1, (uint8_t*)&SW6306_Status.flag) != I2C_OK
-       || SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_CTRG_CURR_CAPL, &t[4], 3, (uint8_t*)&SW6306_Status.flag) != I2C_OK) {
+    if(!sw6306_read_reg(SW6306_STRG_BATLVL_DISPLAY, &t[0], 1)
+       || !sw6306_read_reg(SW6306_STRG_LEARN, &t[1], 1)
+       || !sw6306_read_reg(SW6306_CTRG_GAUGE_MCAPL, &t[2], 1)
+       || !sw6306_read_reg(SW6306_CTRG_GAUGE_MCAPH, &t[3], 1)
+       || !sw6306_read_reg(SW6306_CTRG_CURR_CAPL, &t[4], 3)) {
         sw6306_i2c_failed();
         ok = 0U;
     }
@@ -742,37 +755,26 @@ SW6306_RET SW6306_ForceOff(SW6306_NOARG)
 /* PM 唤醒只需要写 0x23=1 退出低功耗并解除寄存器写限制。
  * 不能写 0x20 CLICK：它会模拟短按，按 KEY1_A1 配置在空口启动 5V 输出。 */
 /* SW6306V:0x23[7:1]为保留位，按V版手册写0x01而非通用SW630x的0x81。
- * 关机LP下普通版本寄存器不可读取：必须先退出LP，再切回低页并探测。
+ * 关机LP下普通版本寄存器不可读取：先归低页，再退出LP并探测版本。
  * 注意这里由外层持有I2C互斥锁；任何失败都不宣布写权限成功。 */
 #ifndef SW6306_USE_PROTOTHREAD
 static uint8_t sw6306_wake_unlock_locked(void)
 {
-    uint8_t data, rev = 0U, i;
+    uint8_t rev, i;
     const uint8_t unlock_seq[3] = {0x20U, 0x40U, 0x80U};
     SW6306_Status.unlocked = 0U;
-    data = SW6306_LPSET_EN;
-    if (SW6306_I2C_Transmit(SW6306_I2C_ADDR, SW6306_CTRG_LPSET,
-                            &data, 1U, &SW6306_Status.flag) != I2C_OK) return 0U;
+    if (!sw6306_select_page(SW6306_CTRG_LPSET)) return 0U;
+    if (!sw6306_write_reg(SW6306_CTRG_LPSET, SW6306_LPSET_EN)) goto failed;
     vTaskDelay(pdMS_TO_TICKS(2U));
-    if (SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_REV,
-                           &rev, 1U, &SW6306_Status.flag) != I2C_OK) return 0U;
-    if (rev != 0x01U) {
-    data = 0U;
-    if (SW6306_I2C_Transmit(SW6306_I2C_ADDR, SW6306_CTRG_LREGSET,
-                            &data, 1U, &SW6306_Status.flag) != I2C_OK) return 0U;
-    /* 手册要求换页后至少50us；2个tick保证在1kHz时至少等待1ms。 */
-    vTaskDelay(pdMS_TO_TICKS(2U));
-    }
-    if (SW6306_I2C_Receive(SW6306_I2C_ADDR, SW6306_STRG_REV,
-                           &rev, 1U, &SW6306_Status.flag) != I2C_OK ||
-        (rev & 0x0FU) == 0U) return 0U;
+    if (!sw6306_read_reg(SW6306_STRG_REV, &rev, 1U) || (rev & 0x0FU) == 0U) goto failed;
     for (i = 0U; i < 3U; i++) {
-        data = unlock_seq[i];
-        if (SW6306_I2C_Transmit(SW6306_I2C_ADDR, SW6306_CTRG_WREN,
-                                &data, 1U, &SW6306_Status.flag) != I2C_OK) return 0U;
+        if (!sw6306_write_reg(SW6306_CTRG_WREN, unlock_seq[i])) goto failed;
     }
     SW6306_Status.unlocked = 1U;
     return 1U;
+failed:
+    s_page = SW_PAGE_UNKNOWN;
+    return 0U;
 }
 
 uint8_t SW6306_WakeAndUnlock(void)
@@ -823,6 +825,10 @@ SW6306_RET SW6306_SetMaxOutputPower(SW6306_ARGS(uint8_t watt))
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
+    if (!SW6306_Status.unlocked) {
+        SW6306_MUTEX_GIVE;
+        return;
+    }
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_POSET);
     SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_POSET, watt);
     SW6306_Status.pomax_set = watt;
@@ -851,6 +857,10 @@ SW6306_RET SW6306_C1RoleSet(SW6306_ARGS(uint8_t input_enable, uint8_t output_ena
                                               SW6306_TYPEC1_DRP;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
+    if (!SW6306_Status.unlocked) {
+        SW6306_MUTEX_GIVE;
+        return;
+    }
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_TYPEC1);
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_TYPEC1,
                       SW6306_TYPEC1_MSK, role);
@@ -1026,6 +1036,10 @@ SW6306_RET SW6306_SetLowCurrentMode(SW6306_ARGS(uint8_t enable))
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
+    if (!SW6306_Status.unlocked) {
+        SW6306_MUTEX_GIVE;
+        return;
+    }
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_INDET4);
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET4,
         SW6306_INDET4_BLUTHREGSET | SW6306_INDET4_BLUTHEN | SW6306_INDET4_BLUTH4H,
@@ -1049,6 +1063,10 @@ SW6306_RET SW6306_SetMaxInputPower(SW6306_ARGS(uint8_t watt))
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
+    if (!SW6306_Status.unlocked) {
+        SW6306_MUTEX_GIVE;
+        return;
+    }
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_PISET);
     SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_PISET, watt);
     SW6306_Status.pimax_set = watt;
@@ -1141,6 +1159,10 @@ SW6306_RET SW6306_A1AutoOffSet(SW6306_ARGS(uint8_t enable))
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
     SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
+    if (!SW6306_Status.unlocked) {
+        SW6306_MUTEX_GIVE;
+        return;
+    }
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_INDET1);
     SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET1,
                        SW6306_INDET1_NOA1NL, enable ? 0U : SW6306_INDET1_NOA1NL);
@@ -1361,23 +1383,6 @@ static SW6306_RET SW6306_PDCurrentSet(SW6306_NOARG)
     SW6306_FUNC_END;
 }
 
-static SW6306_RET SW6306_PDSet(SW6306_NOARG)
-{
-    SW6306_FUNC_BEGIN;
-    SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_PD0);
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_PD0, SW6306_PD0_MSK, 0x00);
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_PD1, SW6306_PD1_MSK,
-                      SW6306_PD1_NOPPS0 | SW6306_PD1_NOPPS2);
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_PD2,
-                      SW6306_PD2_PPS3V3 | SW6306_PD2_FIXREGSET |
-                      SW6306_PD2_PPSREGSET | SW6306_PD2_REJECT);
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_PD3, SW6306_PD3_MSK,
-                      SW6306_PD3_ENDRSWAP | SW6306_PD3_ENVCONNSWAP);
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_PD4, SW6306_PD4_MSK, 0x00);
-    SW6306_SPAWN_NOARG(SW6306_PDCurrentSet);
-    SW6306_FUNC_END;
-}
-
 static SW6306_RET SW6306_UFCSCurrentSet(SW6306_NOARG)
 {
     uint16_t i5  = sw6306_power_current_ma(s_pomax_target,  5000U, SW6306_UFCS_5V_MAX_MA,  50U, 0U);
@@ -1394,119 +1399,160 @@ static SW6306_RET SW6306_UFCSCurrentSet(SW6306_NOARG)
     SW6306_FUNC_END;
 }
 
-static SW6306_RET SW6306_UFCSSet(SW6306_NOARG)
-{
-    SW6306_FUNC_BEGIN;
-    SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_P_UFCS);
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_P_UFCS,
-                      SW6306_P_UFCS_CURRSET_MAN, SW6306_P_UFCS_CURRSET_MAN);
-    SW6306_SPAWN_NOARG(SW6306_UFCSCurrentSet);
-    SW6306_FUNC_END;
-}
+/* mask 为 0 表示整字节写，其余项按掩码读改写。 */
+typedef struct {
+    uint16_t reg;
+    uint8_t mask;
+    uint8_t value;
+} sw6306_reg_config_t;
 
+#define REG_WRITE(reg, value)        { (reg), 0U, (value) }
+#define REG_MODIFY(reg, mask, value) { (reg), (mask), (value) }
+
+static const sw6306_reg_config_t s_init_regs[] = {
+    //使能UVLO、充放电异常与场景变化中断（插拔/唤醒事件可经IRQ脚发脉冲唤醒MCU）
+    //注意：硬件KEY引脚未引出，无需使能按键事件中断（SW6306_KEY_INT_EN）
+    REG_WRITE(SW6306_CTRG_INT_EN, SW6306_UVLO_INT_EN|SW6306_CHGERR_INT_EN|SW6306_DISCHGERR_INT_EN|SW6306_SCENE_INT_EN),
+    //IRQ脚拉低10ms
+    REG_WRITE(SW6306_CTRG_IOCTL, SW6306_IRQ1),
+    //强制控制输入输出功率和电池电流
+    REG_WRITE(SW6306_CTRG_FORCECTL, SW6306_FORCECTL_POUT|SW6306_FORCECTL_PIN|SW6306_FORCECTL_IBAT),
+    //设置放电电池端限流值（按实际感测电阻缩放写入值）
+    REG_WRITE(SW6306_CTRG_DCHG_IBAT, 0U),
+    //输入功率设置
+    REG_WRITE(SW6306_CTRG_PISET, SW6306_INPUT_POWER_MAX),
+    //设置充电电池端限流值（按实际感测电阻缩放写入值）
+    REG_WRITE(SW6306_CTRG_CHG_IBAT, 0U),
+    //输出功率设置（写入运行时目标，默认 SW6306_OUTPUT_POWER_MAX）
+    REG_WRITE(SW6306_CTRG_POSET, 0U),
+    //LEARN_END 由算法在消费 DONE 后 re-arm 时清除；Init 不得破坏历史完成状态。
+    //禁止放电恒温环
+    REG_WRITE(SW6306_CTRG_DCHG0, SW6306_DCHG0_NOCT),
+    //放电UVLO 2.8V，0.3V迟滞
+    REG_MODIFY(SW6306_CTRG_DCHG4, SW6306_DCHG4_MSK, SW6306_DCHG4_UVLOHYS_V3|SW6306_DCHG4_UVLO_2V8),
+    //4.2V电池，2S
+    REG_WRITE(SW6306_CTRG_CHG1, SW6306_CHG1_BTYPE_REGSET|SW6306_CHG1_BTYPE_4V2|SW6306_CHG1_SERIES_REGSET|SW6306_CHG1_2S),
+    //涓流充电400mA，电压迟滞0.1V，48H超时
+    REG_WRITE(SW6306_CTRG_CHG6, SW6306_CHG6_TCHG_400M|SW6306_CHG6_TCHGHYS_0V1|SW6306_CHG6_TCHG_48H),
+    //充电截止电流200mA，C口5V充电电流3.3A
+    REG_MODIFY(SW6306_CTRG_CHG7, SW6306_CHG7_MSK, SW6306_CHG7_CHGEND_200M|SW6306_CHG7_C_3A3),
+    //B口5V充电电流2.3A，NTC-10°C低温保护，60°C高温保护
+    REG_WRITE(SW6306_CTRG_CHG8, SW6306_CHG8_B_2A3|SW6306_CHG8_NTCUTP_M10C|SW6306_CHG8_NTCOTP_60C),
+    //触发62368高低温保护时减小功率为原来的1/2，高温范围10°C（60~50°C）
+    REG_WRITE(SW6306_CTRG_CHG9, SW6306_CHG9_UT_4DIV8|SW6306_CHG9_OT_2DIV4|SW6306_CHG9_TR_10C),
+    //62368充电常温范围45°C
+    REG_WRITE(SW6306_CTRG_CHG10, SW6306_CHG10_TN_45C),
+    //62368放电常温范围60~-10°C
+    REG_WRITE(SW6306_CTRG_CHG11, SW6306_CHG11_TR_NTC),
+    //禁止充电恒温环，阈值100°C
+    REG_MODIFY(SW6306_CTRG_CHG12, SW6306_CHG12_MSK, SW6306_CHG12_NOCT|SW6306_CHG12_CT_100C),
+    //300kHz，峰值限流18A（充放电共用），芯片120°C过温保护
+    REG_MODIFY(SW6306_CTRG_DCDC0, SW6306_DCDC0_MSK, SW6306_DCDC0_F300K|SW6306_DCDC0_18A|SW6306_DCDC0_120C),
+    /* RUH30J51M 实测应选 10mΩ 档；设成 5/2.5mΩ 会使高压 Boost 提前掉压限功。
+     * 若 20V 重载输出异常，优先核对 BUS 下管 Rds(on) 配置。 */
+    REG_MODIFY(SW6306_CTRG_DCDC1, SW6306_DCDC1_MSK, SW6306_DCDC1_10R),
+    //启用NTC保护(0x116[4]=0)，保留温度阈值/62368/恒温环寄存器控制
+    REG_MODIFY(SW6306_CTRG_DCDC2, SW6306_DCDC2_MSK, SW6306_DCDC2_TEMP_REGSET|SW6306_DCDC2_62368_REGSET|SW6306_DCDC2_CT_REGSET),
+    //保留 A1 插入检测，A2 由 WLED 控制
+    REG_MODIFY(SW6306_CTRG_INDET0, SW6306_INDET0_MSK, SW6306_INDET0_NOA2VBUS), /* A1检测打开、A2不检测物理VBUS */
+    //禁用硬件空载关断，由 MCU 根据 BUS 总电流计时。
+    REG_MODIFY(SW6306_CTRG_INDET1, SW6306_INDET1_MSK, SW6306_INDET1_NOA1NL|SW6306_INDET1_NOC1NL|SW6306_INDET1_NOC2NL|SW6306_INDET1_NOA2NL),
+    //高压时拔出检测电流减半
+    REG_MODIFY(SW6306_CTRG_INDET2, SW6306_INDET2_HVHALFNL|SW6306_INDET2_SPNL_MSK, SW6306_INDET2_HVHALFNL|SW6306_INDET2_SPNL_32S),
+    //A1空载关断门限20mA；A2无物理口，独占假插入且禁用空载检测
+    REG_WRITE(SW6306_CTRG_INDET3, SW6306_INDET3_A1_20|SW6306_INDET3_A2_60),
+    //端口快充全部使能
+    REG_MODIFY(SW6306_CTRG_PORTQC, SW6306_PORTQC_MSK, 0x00),
+    //输入快充申请的电压跟随根据电池电压设置优先级，输入快充最高申请15V电压
+    REG_MODIFY(SW6306_CTRG_VCHG, SW6306_VCHG_MSK, SW6306_VCHG_BATT_VRSQ|SW6306_VCHG_MVRSQ_15V),
+    //高压快充协议功率跟随系统设置
+    REG_MODIFY(SW6306_CTRG_P_DPDM0, SW6306_P_DPDM0_MSK, SW6306_P_DPDM0_PSYS),
+    //QC3+协议最大功率45W,QC2协议最大电压20V
+    REG_WRITE(SW6306_CTRG_P_DPDM1, SW6306_DPDM1_QC3P_45W|SW6306_DPDM1_QC2_20V),
+    //SFCP协议最大电压12V,PE协议最大电压12V
+    REG_MODIFY(SW6306_CTRG_P_DPDM2, SW6306_DPDM2_MSK, SW6306_DPDM2_SFCP_12V|SW6306_DPDM2_PE_12V),
+    //VOOC协议使能
+    REG_MODIFY(SW6306_CTRG_P_DPDM4, SW6306_P_DPDM4_MSK, SW6306_P_DPDM4_VOOC1|SW6306_P_DPDM4_VOOC4|SW6306_P_DPDM4_SVOOC),
+    //VOOC协议使能
+    REG_MODIFY(SW6306_CTRG_P_DPDM5, SW6306_P_DPDM5_MSK, SW6306_P_DPDM5_VOOC|SW6306_P_DPDM5_SDP2A),
+    //数码管驱动电流
+    REG_MODIFY(SW6306_CTRG_DISPLAY, SW6306_CTRG_DISPLAY_MSK, SW6306_CTRG_DISPLAY_2_5M),
+    // Rdc计算 + 容量学习默认开启；只置LEARNEN，不在Init清LEARN_END。
+    REG_MODIFY(SW6306_CTRG_GAUGE0, SW6306_GAUGE0_MSK,
+                      SW6306_GAUGE0_RDCEN | SW6306_GAUGE0_LEARNEN),
+    //物理KEY未接出；软件不用CLICK做端口控制，避免隐式激活A1或C1
+    REG_MODIFY(SW6306_CTRG_KEY0, SW6306_KEY0_MSK, SW6306_KEY0_REGSET),
+    REG_MODIFY(SW6306_CTRG_KEY1, SW6306_KEY1_MSK, SW6306_KEY1_DISPLAY | SW6306_KEY1_LPOFF | SW6306_KEY1_DCFF),
+
+    //PD设置
+    REG_MODIFY(SW6306_CTRG_PD0, SW6306_PD0_MSK, 0x00),
+    REG_MODIFY(SW6306_CTRG_PD1, SW6306_PD1_MSK,
+                      SW6306_PD1_NOPPS0 | SW6306_PD1_NOPPS2),
+    REG_WRITE(SW6306_CTRG_PD2,
+                      SW6306_PD2_PPS3V3 | SW6306_PD2_FIXREGSET |
+                      SW6306_PD2_PPSREGSET | SW6306_PD2_REJECT),
+    REG_MODIFY(SW6306_CTRG_PD3, SW6306_PD3_MSK,
+                      SW6306_PD3_ENDRSWAP | SW6306_PD3_ENVCONNSWAP),
+    REG_MODIFY(SW6306_CTRG_PD4, SW6306_PD4_MSK, 0x00),
+};
+
+/* 保持原顺序：PD 电流及广播完成后才配置 UFCS。 */
+static const sw6306_reg_config_t s_ufcs_regs[] = {
+    REG_MODIFY(SW6306_CTRG_P_UFCS,
+                      SW6306_P_UFCS_CURRSET_MAN, SW6306_P_UFCS_CURRSET_MAN),
+};
+
+#undef REG_WRITE
+#undef REG_MODIFY
+
+static uint8_t sw6306_apply_regs(const sw6306_reg_config_t *regs, unsigned count)
+{
+    for (unsigned i = 0U; i < count; ++i) {
+        const sw6306_reg_config_t *entry = &regs[i];
+        uint8_t value = entry->value;
+        if (!sw6306_select_page(entry->reg)) return 0U;
+        /* 校准值和功率目标在每次初始化时重新取值。 */
+        switch (entry->reg) {
+        case SW6306_CTRG_DCHG_IBAT:
+            value = (uint8_t)((float)SW6306_BAT_DCHG_CURR_MAX * sw6306_batt_scale_set() / 100.0f + 0.5f);
+            break;
+        case SW6306_CTRG_CHG_IBAT:
+            value = (uint8_t)((float)SW6306_BAT_CHG_CURR_MAX * sw6306_batt_scale_set() / 100.0f + 0.5f);
+            break;
+        case SW6306_CTRG_POSET:
+            value = s_pomax_target;
+            break;
+        default:
+            break;
+        }
+        if (entry->mask != 0U) {
+            if (!sw6306_modify_reg(entry->reg, entry->mask, value)) return 0U;
+        } else if (!sw6306_write_reg(entry->reg, value)) {
+            return 0U;
+        }
+    }
+    return 1U;
+}
 
 SW6306_RET SW6306_Init(SW6306_NOARG)
 {
     SW6306_FUNC_BEGIN;
     SW6306_MUTEX_TAKE;
-    //唤醒并解锁寄存器写入；初始化不能模拟短按而在空口开启A1
+    SW6306_Status.initialized = 0U;
+    s_page = SW_PAGE_UNKNOWN;
     SW6306_SPAWN_NOARG(SW6306_Unlock_Nolock);
-#ifndef SW6306_USE_PROTOTHREAD
-    if (!SW6306_Status.unlocked) {
-        SW6306_Status.initialized = 0U;
-        SW6306_MUTEX_GIVE;
-        return;
-    }
-#endif
-    //使能UVLO、充放电异常与场景变化中断（插拔/唤醒事件可经IRQ脚发脉冲唤醒MCU）
-    //注意：硬件KEY引脚未引出，无需使能按键事件中断（SW6306_KEY_INT_EN）
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_INT_EN, SW6306_UVLO_INT_EN|SW6306_CHGERR_INT_EN|SW6306_DISCHGERR_INT_EN|SW6306_SCENE_INT_EN);
-    //IRQ脚拉低10ms
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_IOCTL, SW6306_IRQ1);
-    //强制控制输入输出功率和电池电流
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_FORCECTL, SW6306_FORCECTL_POUT|SW6306_FORCECTL_PIN|SW6306_FORCECTL_IBAT);
-    //设置放电电池端限流值（按实际感测电阻缩放写入值）
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_DCHG_IBAT, (uint8_t)((float)SW6306_BAT_DCHG_CURR_MAX * sw6306_batt_scale_set() / 100.0f + 0.5f));
-    //输入功率设置
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_PISET, SW6306_INPUT_POWER_MAX);
-    //设置充电电池端限流值（按实际感测电阻缩放写入值）
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG_IBAT, (uint8_t)((float)SW6306_BAT_CHG_CURR_MAX * sw6306_batt_scale_set() / 100.0f + 0.5f));
-    //输出功率设置（写入运行时目标，默认 SW6306_OUTPUT_POWER_MAX）
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_POSET, s_pomax_target);
-    //LEARN_END 由算法在消费 DONE 后 re-arm 时清除；Init 不得破坏历史完成状态。
-    //切换寄存器组
-    SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_CTRG_DCHG4);
-    //禁止放电恒温环
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_DCHG0, SW6306_DCHG0_NOCT);
-    //放电UVLO 2.8V，0.3V迟滞
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_DCHG4, SW6306_DCHG4_MSK, SW6306_DCHG4_UVLOHYS_V3|SW6306_DCHG4_UVLO_2V8);
-    //4.2V电池，2S
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG1, SW6306_CHG1_BTYPE_REGSET|SW6306_CHG1_BTYPE_4V2|SW6306_CHG1_SERIES_REGSET|SW6306_CHG1_2S);
-    //涓流充电400mA，电压迟滞0.2V，48H超时
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG6, SW6306_CHG6_TCHG_400M|SW6306_CHG6_TCHGHYS_0V1|SW6306_CHG6_TCHG_48H);
-    //充电截止电流200mA，C口5V充电电流3.3A
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_CHG7, SW6306_CHG7_MSK, SW6306_CHG7_CHGEND_200M|SW6306_CHG7_C_3A3);
-    //B口5V充电电流2.3A，NTC-10°C低温保护，60°C高温保护
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG8, SW6306_CHG8_B_2A3|SW6306_CHG8_NTCUTP_M10C|SW6306_CHG8_NTCOTP_60C);
-    //触发62368高低温保护时减小功率为原来的1/2，高温范围10°C（60~50°C）
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG9, SW6306_CHG9_UT_4DIV8|SW6306_CHG9_OT_2DIV4|SW6306_CHG9_TR_10C);
-    //62368充电常温范围45°C
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG10, SW6306_CHG10_TN_45C);
-    //62368放电常温范围60~-10°C
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_CHG11, SW6306_CHG11_TR_NTC);
-    //禁止充电恒温环，阈值100°C
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_CHG12, SW6306_CHG12_MSK, SW6306_CHG12_NOCT|SW6306_CHG12_CT_100C);
-    //300kHz，峰值限流18A（充放电共用），芯片120°C过温保护
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_DCDC0, SW6306_DCDC0_MSK, SW6306_DCDC0_F300K|SW6306_DCDC0_18A|SW6306_DCDC0_120C);
-    /* RUH30J51M 实测应选 10mΩ 档；设成 5/2.5mΩ 会使高压 Boost 提前掉压限功。
-     * 若 20V 重载输出异常，优先核对 BUS 下管 Rds(on) 配置。 */
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_DCDC1, SW6306_DCDC1_MSK, SW6306_DCDC1_10R);
-    //启用NTC保护(0x116[4]=0)，保留温度阈值/62368/恒温环寄存器控制
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_DCDC2, SW6306_DCDC2_MSK, SW6306_DCDC2_TEMP_REGSET|SW6306_DCDC2_62368_REGSET|SW6306_DCDC2_CT_REGSET);
-    //保留 A1 插入检测，A2 由 WLED 控制
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET0, SW6306_INDET0_MSK, SW6306_INDET0_NOA2VBUS); /* A1检测打开、A2不检测物理VBUS */
-    //禁用硬件空载关断，由 MCU 根据 BUS 总电流计时。
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET1, SW6306_INDET1_MSK, SW6306_INDET1_NOA1NL|SW6306_INDET1_NOC1NL|SW6306_INDET1_NOC2NL|SW6306_INDET1_NOA2NL);
-    //高压时拔出检测电流减半
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_INDET2, SW6306_INDET2_HVHALFNL|SW6306_INDET2_SPNL_MSK, SW6306_INDET2_HVHALFNL|SW6306_INDET2_SPNL_32S);
-    //A1空载关断门限20mA；A2无物理口，独占假插入且禁用空载检测
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_INDET3, SW6306_INDET3_A1_20|SW6306_INDET3_A2_60);
-    //端口快充全部使能
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_PORTQC, SW6306_PORTQC_MSK, 0x00);
-    //输入快充申请的电压跟随根据电池电压设置优先级，输入快充最高申请15V电压
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_VCHG, SW6306_VCHG_MSK, SW6306_VCHG_BATT_VRSQ|SW6306_VCHG_MVRSQ_15V);
-    //高压快充协议功率跟随系统设置
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_P_DPDM0, SW6306_P_DPDM0_MSK, SW6306_P_DPDM0_PSYS);
-    //QC3+协议最大功率45W,QC2协议最大电压20V
-    SW6306_SPAWN_ARGS(SW6306_ByteWrite, SW6306_CTRG_P_DPDM1, SW6306_DPDM1_QC3P_45W|SW6306_DPDM1_QC2_20V);
-    //SFCP协议最大电压12V,PE协议最大电压12V
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_P_DPDM2, SW6306_DPDM2_MSK, SW6306_DPDM2_SFCP_12V|SW6306_DPDM2_PE_12V);
-    //VOOC协议使能
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_P_DPDM4, SW6306_P_DPDM4_MSK, SW6306_P_DPDM4_VOOC1|SW6306_P_DPDM4_VOOC4|SW6306_P_DPDM4_SVOOC);
-    //VOOC协议使能
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_P_DPDM5, SW6306_P_DPDM5_MSK, SW6306_P_DPDM5_VOOC|SW6306_P_DPDM5_SDP2A);
-    //数码管驱动电流5mA,轻载5s后关闭输出
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_DISPLAY, SW6306_CTRG_DISPLAY_MSK, SW6306_CTRG_DISPLAY_2_5M);
-    // Rdc计算 + 容量学习默认开启；只置LEARNEN，不在Init清LEARN_END。
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_GAUGE0, SW6306_GAUGE0_MSK,
-                      SW6306_GAUGE0_RDCEN | SW6306_GAUGE0_LEARNEN);
-    //物理KEY未接出；软件不用CLICK做端口控制，避免隐式激活A1或C1
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_KEY0, SW6306_KEY0_MSK, SW6306_KEY0_REGSET);
-    SW6306_SPAWN_ARGS(SW6306_ByteModify, SW6306_CTRG_KEY1, SW6306_KEY1_MSK, SW6306_KEY1_DISPLAY | SW6306_KEY1_LPOFF | SW6306_KEY1_DCFF);
-    
-    //PD设置
-    SW6306_SPAWN_NOARG(SW6306_PDSet);
-    //UFCS设置
-    SW6306_SPAWN_NOARG(SW6306_UFCSSet);
-    
-    //切换寄存器组
-    SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_STRG_FAULT0);
+    if (!SW6306_Status.unlocked ||
+        !sw6306_apply_regs(s_init_regs, sizeof(s_init_regs) / sizeof(s_init_regs[0]))) goto done;
+    SW6306_SPAWN_NOARG(SW6306_PDCurrentSet);
+    if (!sw6306_apply_regs(s_ufcs_regs, sizeof(s_ufcs_regs) / sizeof(s_ufcs_regs[0]))) goto done;
+    SW6306_SPAWN_NOARG(SW6306_UFCSCurrentSet);
+    if (!sw6306_select_page(SW6306_STRG_FAULT0)) goto done;
     /* 初始化不能清除故障事件：先由算法读取完整0x15/0x2A～0x2C快照，
      * 然后仅对已消费的0x15事件进行W1C确认。 */
     //不在初始化时模拟短按：空A1被开启会让随后插入的C口进入双口5V模式。
-    //真正的PWR单击仍通过SW6306_Click()触发。
     s_i2c_fail_groups = 0U;
-    SW6306_Status.initialized = 1;
+    SW6306_Status.initialized = 1U;
+done:
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
 }
@@ -1528,6 +1574,7 @@ uint8_t SW6306_ValidateInitialized(void)
        (SW6306_Status.pomax_set == s_pomax_target)) {
         return 1U;
     }
+    s_page = SW_PAGE_UNKNOWN;
     SW6306_Status.initialized = 0U;
     return 0U;
 }
@@ -1537,6 +1584,7 @@ uint8_t SW6306_ValidateInitialized(void)
 SW6306_RET SW6306_MarkUninitialized(SW6306_NOARG)
 {
     SW6306_FUNC_BEGIN;
+    s_page = SW_PAGE_UNKNOWN;
     SW6306_Status.initialized = 0;
     SW6306_FUNC_END;
 }
