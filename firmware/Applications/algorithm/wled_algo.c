@@ -39,7 +39,6 @@ static uint16_t s_pwm_from;
 static uint16_t s_pwm_to;
 static uint16_t s_pwm_tick;
 static uint8_t s_pwm_dirty;
-static uint8_t s_path_ok;
 
 /* A2独占假插入计量，A1端口命令完全独立。 */
 static uint8_t s_fake_a2_owned;
@@ -292,7 +291,6 @@ static void wled_meter_path_tick(void)
 
     if (SW6306_IsInitialized() == 0U) {
         s_ports_valid = s_a2_pending = s_fake_a2_owned = 0U;
-        s_path_ok = 0U;
         return;
     }
     if (fresh) {
@@ -314,7 +312,6 @@ static void wled_meter_path_tick(void)
 
     if (want) {
         s_post_off_ticks = 0U;
-        s_path_ok = (real_path || (s_ports_valid && a2_on)) ? 1U : 0U;
         if (real_path) {
             /* C1/A1实口已打开时立即释放假A2；不再等待A1所有权移交。 */
             if (s_ports_valid && a2_on && s_a2_pending == 0U) {
@@ -329,7 +326,6 @@ static void wled_meter_path_tick(void)
         }
         return;
     }
-    s_path_ok = 1U;
     /* 关灯后200ms移除A2，不触碰真实A1。 */
     if (s_ports_valid && a2_on && s_a2_pending == 0U && s_pwm == 0U) {
         if (++s_post_off_ticks >= WLED_FAKE_A2_POST_OFF_TICKS) {
@@ -360,7 +356,6 @@ void WLED_AlgoInit(void)
     s_pwm_to = 0U;
     s_pwm_tick = WLED_RAMP_TICKS;
     s_pwm_dirty = 1U;
-    s_path_ok = 1U;
 
     s_fake_a2_owned = 0U;
     s_a2_pending = 0U;
@@ -415,7 +410,7 @@ static uint16_t wled_sos_pwm(void)
         s_sos_off_tick = 0U;
         return 0U;
     }
-    if (!s_path_ok || !wled_sw_mirror_valid() || s_limit == 0U) return 0U;
+    if (!wled_sw_mirror_valid() || s_limit == 0U) return 0U;
 
     allowed = wled_level_to_pwm(s_limit);
     period = (1500UL * WLED_PWM_MAX + allowed - 1UL) / allowed;
@@ -465,12 +460,7 @@ void WLED_AlgoTick10ms(void)
         s_pwm_tick = 0U;
     }
 
-    /* C1/A1移除而A2尚未确认时立即停止旧PWM，避免继续消耗未经
-     * SW6306计量的WLED电流；待真实口或新鲜A2状态就绪后再恢复。 */
-    if (s_path_ok == 0U && target != 0U) {
-        if (s_pwm != 0U) wled_set_pwm_now(0U);
-        return;
-    }
+    /* A2 计量通路在后台切换，照明继续按目标亮度渐变。 */
     wled_pwm_ramp();
 }
 
