@@ -389,7 +389,8 @@ static void main_refresh(void)
     static char bus_pw[24], bus_v[24], bat_pw[24], bat_v[24], dir[2];
     char plain[12];
     /* uW = mV x mA；直接用 V x A 会引入浮点 */
-    uint32_t bus_uw = (uint32_t)SW6306_ReadVBUS() * SW6306_ReadIBUS();
+    uint16_t ibus_ma = SW6306_ReadIBUS();
+    uint32_t bus_uw = (uint32_t)SW6306_ReadVBUS() * ibus_ma;
     uint32_t bat_uw = (uint32_t)SW6306_ReadVBAT() * SW6306_ReadIBAT();
     uint32_t centiw, cv;      /* centiw = 0.01W 为单位；cv = 电压最小单位 */
     sw6306_special_mode_t mode = SW6306_AlgoGetSpecialMode();
@@ -410,10 +411,14 @@ static void main_refresh(void)
     dim_rgb = (mode == SW6306_SPECIAL_LOW_CURRENT) ? 0xA05480U :
               (mode == SW6306_SPECIAL_SLOW_CHARGE) ? 0x289050U : 0xA0A0A0U;
 
-    if (SW6306_ReadIBUS() < 5U) bus_uw = 0U;
+    if (ibus_ma < 5U) bus_uw = 0U;
     /* uW → 0.01W：+5000 再 /10000 即四舍五入 */
     centiw = (bus_uw + 5000U) / 10000U;
     if (centiw > 99999U) centiw = 99999U;     /* 钳位，防 5 位溢出打乱排版 */
+    /* BUS 显示功率为零时隐藏箭头，包括 A2 假插入计量期间。 */
+    dir[0] = (centiw == 0U) ? '\0' : SW6306_IsCharging() ? '>' :
+             (SW6306_IsDischarging() ? '<' : '\0');
+    dir[1] = '\0';
     mini_snprintf(plain, sizeof(plain), "%02lu.%02luW",
                   (unsigned long)(centiw / 100U),
                   (unsigned long)(centiw % 100U));
@@ -443,11 +448,6 @@ static void main_refresh(void)
     set_dim_zeros(s_bat_volt, bat_v, sizeof(bat_v), plain,
                   "#586070 0#", 0U);
 
-    /* 方向箭头：'>' 充电（流入电池）、'<' 放电；空闲时置空串即不画。
-     * 标签位置固定，空串也不会影响其它元素排版。 */
-    dir[0] = SW6306_IsCharging() ? '>' :
-             (SW6306_IsDischarging() ? '<' : '\0');
-    dir[1] = '\0';
     lv_label_set_text_static(s_dir, dir);
     lv_obj_set_style_text_color(s_dir, lv_color_hex(0xE8F0F0), 0);
 
