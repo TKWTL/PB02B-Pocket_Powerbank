@@ -307,9 +307,9 @@ static int32_t s_theme_color_idx = 0;       /* 主题色在色板中的下标 */
 static int32_t s_backlight = 8;             /* 背光亮度 1~16，默认 8 */
 static int32_t s_sleep_idx = 4;             /* 自动休眠：ENUM 选项下标（默认 30s），0=不休眠 */
 static int32_t s_wake_home_idx = 4;         /* 唤醒回主页：默认 DeepSleep >=5min */
-/* 自动翻转开关：ON=按重力方向自动 180° 翻转；OFF=固定方向（画面永远正立，默认）。
+/* 自动翻转开关：ON=按重力方向自动 180° 翻转（默认）；OFF=固定方向（画面永远正立）。
  * 与背光一样是运行时设置，未持久化。 */
-static uint8_t s_auto_flip = 0;
+static uint8_t s_auto_flip = 1U;
 
 /* Pickup/Motion Wake 开关状态直接存放在 SC7A20_AlgoConfig 中：
  * 菜单只改RAM变量，具体休眠时25Hz监测或Power-down由SC7A20算法PM回调决定。 */

@@ -951,7 +951,8 @@ static void icon_clock_tick(lv_timer_t *t)
         return;
     }
     /* 时间镜像由 load_task 周期更新，UI 只读，不访问 I2C */
-    mini_snprintf(buf, sizeof(buf), "%02d:%02d", SD3078_ReadHour(), SD3078_ReadMin());
+    mini_snprintf(buf, sizeof(buf), (SD3078_ReadSec() & 1U) ? "%02u %02u" : "%02u:%02u",
+                  (unsigned)SD3078_ReadHour(), (unsigned)SD3078_ReadMin());
     lv_label_set_text(s_icon_clock, buf);
     lv_obj_remove_flag(s_icon_clock, LV_OBJ_FLAG_HIDDEN);
 }
