@@ -795,6 +795,7 @@ static char menu_status_time[16];        /* 时分秒 */
 static char menu_status_date[16];        /* 年月日 */
 static char menu_status_temp[16];        /* 温度 */
 static char menu_status_vbackup[20];     /* 备用电池电压（Vbackup） */
+static char menu_status_mcu_uid[sizeof("ID:0x000000000000000000000000    ")];
 static char menu_status_uid[32];         /* SD3078 UID + four scroll pause spaces */
 
 static const menu_item_t menu_items_status_battery[] = {
@@ -836,11 +837,12 @@ static const menu_item_t menu_items_status_fault[] = {
 };
 MENU_PAGE_("Fault", menu_page_status_fault, menu_items_status_fault);
 
-/* 系统信息页仅消费load_task每秒采样的内部ADC RAM镜像。 */
+/* 系统信息页显示内部 ADC 缓存和芯片 UID。 */
 static const menu_item_t menu_items_status_system[] = {
     MENU_ITEM_BACK_("Return"),
     MENU_ITEM_INFO_(menu_status_vcc),
     MENU_ITEM_INFO_(menu_status_mcutemp),
+    MENU_ITEM_INFO_(menu_status_mcu_uid),
 };
 MENU_PAGE_("System", menu_page_status_system, menu_items_status_system);
 
@@ -859,6 +861,12 @@ MENU_PAGE_("Status", menu_page_status, menu_items_status);
 void menu_status_refresh(void)
 {
     sw6306_fault_view_t fault;
+    if (menu_status_mcu_uid[0] == '\0') {
+        const volatile uint32_t *uid = (const volatile uint32_t *)0x1FFFF7E8UL;
+        mini_snprintf(menu_status_mcu_uid, sizeof(menu_status_mcu_uid),
+                      "ID:0x%08lX%08lX%08lX    ", (unsigned long)uid[0],
+                      (unsigned long)uid[1], (unsigned long)uid[2]);
+    }
     SW6306_AlgoGetFaultView(&fault);
     {
         uint16_t mv = 0U;
@@ -1082,20 +1090,20 @@ static const menu_item_t menu_items_root[] = {
      * 名字用 "Main Page" 而不是 "Return"：根页这项是"去主界面"，
      * 与各子页的 MENU_ITEM_BACK_("Return")（返回上级）语义不同，避免混淆。 */
     MENU_ITEM_APP_("Main Page", &menu_app_main),
-    MENU_ITEM_PAGE_("Settings", &menu_page_settings),
-    MENU_ITEM_PAGE_("Status",   &menu_page_status),
     MENU_ITEM_PAGE_("Tools",    &menu_page_tools),
+    MENU_ITEM_PAGE_("Settings", &menu_page_settings),
     MENU_ITEM_APP_("Dino Game", &menu_app_dino),
+    MENU_ITEM_PAGE_("Status",   &menu_page_status),
     MENU_ITEM_PAGE_("About",    &menu_page_about),
 };
 
 /* 根页图标（与 items 一一对应，顺序即循环顺序） */
 static const menu_icon_t menu_icons_root[] = {
     { &menu_icon_return,   &menu_icon_return_small,   "Main Page" },
-    { &menu_icon_settings, &menu_icon_settings_small, "Settings" },
-    { &menu_icon_status,   &menu_icon_status_small,   "Status"   },
     { &menu_icon_tools,    &menu_icon_tools_small,    "Tools"    },
+    { &menu_icon_settings, &menu_icon_settings_small, "Settings" },
     { &menu_icon_games,    &menu_icon_games_small,    "Dino Game" },
+    { &menu_icon_status,   &menu_icon_status_small,   "Status"   },
     { &menu_icon_about,    &menu_icon_about_small,    "About"    },
 };
 MENU_PAGE_ICON_("Menu", menu_page_root, menu_items_root, menu_icons_root);

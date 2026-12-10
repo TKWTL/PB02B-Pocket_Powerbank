@@ -32,9 +32,9 @@ static void request_redraw(void)
 
 void menu_init(void)
 {
-    /* 根图标页冷启动默认选中 Settings（index 1）。
+    /* 根图标页冷启动默认选中 Settings（index 2）。
      * 后续仍由 last_index 记忆用户最后停留的图标。 */
-    menu_page_root.last_index = (menu_page_root.item_count > 1U) ? 1U : 0U;
+    menu_page_root.last_index = (menu_page_root.item_count > 2U) ? 2U : 0U;
 
     s_menu.page    = &menu_page_root;
     s_menu.index   = menu_page_root.last_index;

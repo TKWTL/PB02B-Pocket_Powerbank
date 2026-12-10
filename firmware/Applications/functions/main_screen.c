@@ -38,7 +38,7 @@
  * 即：代码里的 0xRRGGBB 值 == 屏幕真实显示值，不会再出现"写了一个屏幕
  * 根本显示不出的颜色"的错觉。当前用过的高亮色（括号内为量化前原值）：
  *     端口框底 0x60CCF8 (原 0x66CCFF)     A 口红 0xF85050 (原 0xFF5050)
- *     C 口黄   0xF0D040 (本来就是精确值)
+ *     C 口黄   0xF8F818 (原 0xFAFA1E)
  * 新增颜色请先量化再写入，别直接抄网页取色；recolor 字符串（#RRGGBB）
  * 走同一套量化，也要一起收敛。
  *
@@ -143,19 +143,19 @@ static lv_obj_t *make_label(int32_t x, int32_t y, int32_t w, lv_text_align_t ali
  * C1保留充电/放电通路判定，端口标签只显示实际连接口。 */
 static void update_ports(void)
 {
-    static char buf[32];   /* 最长文案 "#F85050 A#+#F0D040 C#:5V" = 25 字符，留余量 */
+    static char buf[32];   /* 最长文案 "#F85050 A#+#F8F818 C#:5V" = 25 字符，留余量 */
     uint8_t a = SW6306_IsPortA1ON() != 0U;
     uint8_t c = SW6306_IsCharging() ||
                 (SW6306_IsDischarging() && SW6306_IsPortC1ON());
 
     if (a && c) {
         /* 双口同时活动：不显示协议（单组 qcstat 无法分口） */
-        mini_snprintf(buf, sizeof(buf), "#F85050 A#+#F8E040 C#:5V");
+        mini_snprintf(buf, sizeof(buf), "#F85050 A#+#F8F818 C#:5V");
     } else if (a) {
         mini_snprintf(buf, sizeof(buf), "#F85050 A#:%s",
                       short_proto(SW6306_ReadProtocol()));
     } else if (c) {
-        mini_snprintf(buf, sizeof(buf), "#F8E040 C#:%s",
+        mini_snprintf(buf, sizeof(buf), "#F8F818 C#:%s",
                       short_proto(SW6306_ReadProtocol()));
     } else {
         mini_snprintf(buf, sizeof(buf), "OFF");
