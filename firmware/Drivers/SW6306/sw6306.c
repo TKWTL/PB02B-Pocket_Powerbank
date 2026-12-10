@@ -298,7 +298,7 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG)//更新端口状态镜像寄存�
 {
     uint8_t t[5];                    /* 读缓冲：失败时镜像保持上一次有效值 */
     SW6306_FUNC_BEGIN;
-    SW6306_MUTEX_TAKE;
+    SW6306_MUTEX_TAKE_OR_RETURN;
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_STRG_NOLOAD);//切换低地址
     if(!sw6306_read_reg(SW6306_STRG_NOLOAD, &t[0], 1)
        || !sw6306_read_reg(SW6306_STRG_SYS_STAT, &t[1], 1)
@@ -307,16 +307,15 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG)//更新端口状态镜像寄存�
        || !sw6306_read_reg(SW6306_STRG_PORT_STA, &t[4], 1))
     {
         sw6306_i2c_failed();   /* 已重试仍失败，累计整组故障 */
-        SW6306_MUTEX_GIVE;
-        SW6306_FUNC_END;
+    } else {
+        sw6306_i2c_succeeded();
+        SW6306_Status.noload     = t[0];//0x13
+        SW6306_Status.sys_stat   = t[1];//0x18
+        SW6306_Status.typec_stat = t[2];//0x19
+        SW6306_Status.typea_qcin = t[3];//0x1C
+        SW6306_Status.port_stat  = t[4];//0x1D
+        ++s_port_read_seq; /* 镜像就绪后发布新快照；WLED/A2仅确认新快照 */
     }
-    sw6306_i2c_succeeded();
-    SW6306_Status.noload     = t[0];//0x13
-    SW6306_Status.sys_stat   = t[1];//0x18
-    SW6306_Status.typec_stat = t[2];//0x19
-    SW6306_Status.typea_qcin = t[3];//0x1C
-    SW6306_Status.port_stat  = t[4];//0x1D
-    ++s_port_read_seq; /* 镜像就绪后发布新快照；WLED/A2仅确认新快照 */
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
 }
@@ -491,7 +490,7 @@ SW6306_RET SW6306_StatusLoad(SW6306_NOARG)//将SW6306的各种状态读取到镜
 {
     uint8_t t[8];                    /* 读缓冲：失败时镜像保持上一次有效值 */
     SW6306_FUNC_BEGIN;
-    SW6306_MUTEX_TAKE;
+    SW6306_MUTEX_TAKE_OR_RETURN;
     SW6306_SPAWN_ARGS(SW6306_RegsetSwitch, SW6306_STRG_MODE);//切换低地址
     if(!sw6306_read_reg(SW6306_STRG_MODE, &t[0], 1)
        || !sw6306_read_reg(SW6306_STRG_DISPLAY, &t[1], 1)
@@ -503,33 +502,32 @@ SW6306_RET SW6306_StatusLoad(SW6306_NOARG)//将SW6306的各种状态读取到镜
        || !sw6306_read_reg(SW6306_STRG_FAULT3, &t[7], 1))
     {
         sw6306_i2c_failed();   /* 已重试仍失败，累计整组故障 */
-        SW6306_MUTEX_GIVE;
-        SW6306_FUNC_END;
+    } else {
+        sw6306_i2c_succeeded();
+        SW6306_Status.mode      = t[0];//0x12
+        SW6306_Status.display   = t[1];//0x14
+        SW6306_Status.fault0    = t[2];//0x15
+        SW6306_Status.sys_stat  = t[3];//0x18
+        SW6306_Status.intc      = t[4];//0x1A
+        switch(SW6306_Status.intc & SW6306_NTC_CURR_MSK)
+        {
+            default:
+                break;
+            case SW6306_NTC_CURR_20U:
+                SW6306_Status.intc = 20;
+                break;
+            case SW6306_NTC_CURR_40U:
+                SW6306_Status.intc = 40;
+                break;
+            case SW6306_NTC_CURR_80U:
+                SW6306_Status.intc = 80;
+                break;
+        }
+        SW6306_Status.fault1 = t[5];//0x2A
+        SW6306_Status.fault2 = t[6];//0x2B
+        SW6306_Status.fault3 = t[7];//0x2C
+        ++s_status_read_seq;
     }
-    sw6306_i2c_succeeded();
-    SW6306_Status.mode      = t[0];//0x12
-    SW6306_Status.display   = t[1];//0x14
-    SW6306_Status.fault0    = t[2];//0x15
-    SW6306_Status.sys_stat  = t[3];//0x18
-    SW6306_Status.intc      = t[4];//0x1A
-    switch(SW6306_Status.intc & SW6306_NTC_CURR_MSK)
-    {
-        default:
-            break;
-        case SW6306_NTC_CURR_20U:
-            SW6306_Status.intc = 20;
-            break;
-        case SW6306_NTC_CURR_40U:
-            SW6306_Status.intc = 40;
-            break;
-        case SW6306_NTC_CURR_80U:
-            SW6306_Status.intc = 80;
-            break;
-    }
-    SW6306_Status.fault1 = t[5];//0x2A
-    SW6306_Status.fault2 = t[6];//0x2B
-    SW6306_Status.fault3 = t[7];//0x2C
-    ++s_status_read_seq;
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
 }

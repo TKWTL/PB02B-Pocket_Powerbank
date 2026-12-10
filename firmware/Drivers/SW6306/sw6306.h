@@ -106,6 +106,7 @@ extern C {
     #define SW6306_FUNC_BEGIN   THRD_BEGIN
     #define SW6306_FUNC_END     THRD_END
     #define SW6306_MUTEX_TAKE   PT_SEM_WAIT(pt, &i2c_mutex)
+    #define SW6306_MUTEX_TAKE_OR_RETURN SW6306_MUTEX_TAKE
     #define SW6306_MUTEX_GIVE   PT_SEM_SIGNAL(pt, &i2c_mutex)   
 #else
     #define SW6306_RET          void
@@ -120,6 +121,7 @@ extern C {
     #define SW6306_FUNC_BEGIN   {}
     #define SW6306_FUNC_END     {}
     #define SW6306_MUTEX_TAKE   xSemaphoreTake(mutex_i2c_handle, portMAX_DELAY)
+    #define SW6306_MUTEX_TAKE_OR_RETURN do { if (SW6306_MUTEX_TAKE != pdTRUE) return; } while (0)
     #define SW6306_MUTEX_GIVE   xSemaphoreGive(mutex_i2c_handle)
 #endif    
         
