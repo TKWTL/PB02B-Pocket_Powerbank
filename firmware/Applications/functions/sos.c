@@ -1,11 +1,18 @@
-/* SOS beacon: application draws UI, load_task runs PWM through wled_algo. */
+/* SOS beacon: application draws UI, the 10ms service runs PWM through wled_algo. */
 #include "applications.h"
 #include "lvgl.h"
 #include "menu.h"
 
 static lv_obj_t *s_sos_screen;
 static lv_obj_t *s_progress_fill;
+static lv_timer_t *s_progress_timer;
 #define SOS_BAR_WIDTH 140
+
+static void sos_refresh(lv_timer_t *timer)
+{
+    (void)timer;
+    lv_obj_set_width(s_progress_fill, SOS_BAR_WIDTH * WLED_AlgoSOSProgress() / 100U);
+}
 
 static void sos_create(void)
 {
@@ -37,6 +44,7 @@ static void sos_create(void)
     lv_obj_set_style_bg_color(s_progress_fill, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_progress_fill, LV_OPA_COVER, 0);
 
+    s_progress_timer = lv_timer_create(sos_refresh, 50U, NULL);
     WLED_AlgoRequestSOS(1U);
 }
 
@@ -47,16 +55,16 @@ static void sos_activate(void)
 
 static void sos_run(app_action_t action)
 {
-    if (action != APP_ACTION_NONE) {
-        menu_app_exit();
-        return;
-    }
-    lv_obj_set_width(s_progress_fill, SOS_BAR_WIDTH * WLED_AlgoSOSProgress() / 100U);
+    if (action != APP_ACTION_NONE) menu_app_exit();
 }
 
 static void sos_destroy(void)
 {
     WLED_AlgoRequestSOS(0U);
+    if (s_progress_timer) {
+        lv_timer_delete(s_progress_timer);
+        s_progress_timer = NULL;
+    }
     if (s_sos_screen) {
         lv_obj_delete(s_sos_screen);
         s_sos_screen = NULL;

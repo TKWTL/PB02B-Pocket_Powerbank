@@ -29,26 +29,58 @@ static uint8_t key_has_activity(void)
     return 0;
 }
 
+static void wled_service_10ms(void)
+{
+    uint16_t pwm;
+    uint16_t pwm_out;
+    wled_port_cmd_t cmd;
+
+    WLED_AlgoTick10ms();
+
+    cmd = WLED_AlgoTakePortCommand();
+    if (cmd == WLED_PORT_CMD_A2_INSERT) {
+        SW6306_AlgoRequestA2PortEvent(1U);
+    } else if (cmd == WLED_PORT_CMD_A2_REMOVE) {
+        SW6306_AlgoRequestA2PortEvent(0U);
+    }
+
+    if (WLED_AlgoTakePwm(&pwm) != 0U) {
+        WLED_SetPwm(pwm);
+    }
+
+    pwm_out = WLED_AlgoGetPwm();
+    pm_api_set_sleep_block(PM_BLOCK_WLED, (pwm_out != 0U) ? 1U : 0U);
+    if (pwm_out != 0U) pm_api_refresh_idle();
+}
+
 void button_task_func(void *pvParameters)
 {
     (void)pvParameters;
+    uint8_t wled_ticks = 0U;
+    TickType_t last_tick = xTaskGetTickCount();
+    WLED_Init();
+    WLED_AlgoInit();
     Key_Init();
     for (;;) {
         Key_DebounceService_10ms();
         Key_Scand();
 
-        /* 唤醒静默期：刚唤醒时不响应按键，避免误操作 */
-        if (pm_api_is_unstable_wake()) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-            continue;
+        if (!pm_api_sleep_gate_get()) {
+            if (++wled_ticks >= 50U) {
+                wled_ticks = 0U;
+                WLED_AlgoUpdate500ms();
+            }
+            wled_service_10ms();
         }
 
-        if (key_has_activity() != 0) {
+        /* 唤醒静默期：刚唤醒时不响应按键，避免误操作 */
+        if (!pm_api_is_unstable_wake() && key_has_activity()) {
             pm_api_refresh_idle();
         }
 
-        /* WLED 守护已移至 load_task（500ms：过温/零电量强制关灯 + 假 A1 电量统计 + 阻止休眠）。
-         * WLED 开关按键在 main_screen_run（ui_task 的 ui_loop 调度分发）。 */
-        vTaskDelay(pdMS_TO_TICKS(10));
+        /* Discard missed periods after sleep; never replay old PWM edges. */
+        if (xTaskGetTickCount() - last_tick >= pdMS_TO_TICKS(10))
+            last_tick = xTaskGetTickCount();
+        vTaskDelayUntil(&last_tick, pdMS_TO_TICKS(10));
     }
 }

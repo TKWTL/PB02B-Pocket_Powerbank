@@ -53,7 +53,7 @@ TaskHandle_t Load_Task_handle;
 /* variables for task tcb and stack */
 StackType_t my_task01_stack[1280];
 StackType_t my_task02_stack[256];
-StackType_t my_task03_stack[128];
+StackType_t my_task03_stack[256];
 StackType_t my_task04_stack[256];
 StackType_t my_task05_stack[256];
 StaticTask_t my_task01_buffer;
@@ -152,7 +152,7 @@ void freertos_task_create(void)
   /* create the button_task task by static */
   button_task_handle = xTaskCreateStatic(button_task_func,
                                        "button_task",
-                                       128,
+                                       sizeof(my_task03_stack) / sizeof(my_task03_stack[0]),
                                        NULL,
                                        15,
                                        my_task03_stack,

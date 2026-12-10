@@ -1,7 +1,7 @@
 /*
  * wled_algo.h - WLED application policy
  *
- * UI only sends RAM requests. load_task advances the policy and is the only
+ * UI only sends RAM requests. button_task advances the policy and is the only
  * executor of PWM writes. Fake-A2 port commands are queued to SW6306_task; no I2C here.
  */
 #ifndef WLED_ALGO_H
@@ -47,7 +47,7 @@ void WLED_AlgoRequestBrightnessStep(int8_t step);
 uint8_t WLED_AlgoSOSProgress(void); /* 0..100 within transmit or cooling phase */
 void WLED_AlgoRequestSOS(uint8_t enable); /* overrides normal light, never restores */
 
-/* 10ms由load_task驱动，A2事件通过SW6306任务执行。 */
+/* 10ms由button_task驱动，A2事件通过SW6306任务执行。 */
 void WLED_AlgoTick10ms(void);
 void WLED_AlgoUpdate500ms(void);
 uint8_t WLED_AlgoTakePwm(uint16_t *pwm);

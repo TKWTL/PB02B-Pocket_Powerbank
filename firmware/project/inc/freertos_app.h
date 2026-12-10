@@ -47,7 +47,7 @@ extern TaskHandle_t Load_Task_handle;
 /* variables for task tcb and stack */
 extern StackType_t my_task01_stack[1280];
 extern StackType_t my_task02_stack[256];
-extern StackType_t my_task03_stack[128];
+extern StackType_t my_task03_stack[256];
 extern StackType_t my_task04_stack[256];
 extern StackType_t my_task05_stack[256];
 extern StaticTask_t my_task01_buffer;

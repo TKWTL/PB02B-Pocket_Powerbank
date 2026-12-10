@@ -4,7 +4,7 @@
  * Layering:
  *   UI -> request only
  *   wled_algo -> state / policy, reads SW6306 mirror only
- *   load_task -> PWM writes; SW6306_task -> A2 synthetic port events
+ *   button_task -> PWM writes; SW6306_task -> A2 synthetic port events
  *   drivers -> hardware access only
  */
 #include "wled_algo.h"
@@ -277,7 +277,7 @@ static void wled_pwm_ramp(void)
 
 /*************************** WLED 独占A2计量状态机 ***************************/
 /* A2只承担假插入；A1启用真实VBUS插入检测，不再与WLED共享状态。
- * 端口命令通过load_task投递SW6306_task，只有新鲜且成功的PortStatus数据能确认状态。 */
+ * 端口命令通过button_task投递SW6306_task，只有新鲜且成功的PortStatus数据能确认状态。 */
 static void wled_request_port(wled_port_cmd_t cmd)
 {
     if (s_port_cmd == WLED_PORT_CMD_NONE) s_port_cmd = cmd;
@@ -345,8 +345,8 @@ static void wled_meter_path_tick(void)
 /************************* WLED 独占A2计量状态机结束 **************************/
 
 /************************* WLED 算法调度与状态接口开始 **************************/
-/* load_task以10ms推进快速算法、500ms推进低频兜底保护；
- * PWM由load_task执行，A2假插入由SW6306_task统一执行。 */
+/* button_task以10ms推进快速算法、500ms推进低频兜底保护；
+ * PWM由button_task执行，A2假插入由SW6306_task统一执行。 */
 void WLED_AlgoInit(void)
 {
     s_level = 0U;
@@ -421,6 +421,7 @@ static uint16_t wled_sos_pwm(void)
         return 0U;
     }
     if (!wled_sw_mirror_valid() || s_limit == 0U) {
+        s_sos_elapsed_ms = 0U;
         s_sos_progress = 0U;
         return 0U;
     }

@@ -3,7 +3,7 @@
  * 单线程负责 SD3078、SC7A20、NVM 的实际 I2C 提交：
  *  - 10ms：处理 RTC/后备电池 pending（无请求时不访问I2C）；
  *  - 200ms：普通SC7A20 5Hz；水平仪运行40ms LOAD/50Hz传感器；
- *  - 500ms：SD3078 Time Load、NVM dirty 合并写、WLED 慢速守护；
+ *  - 500ms：SD3078 Time Load、NVM dirty 合并写；
  *  - 60s：SD3078 Temp/VBAT Load + MS621FE Auto充电策略复核。
  * 各外设具体Load顺序/分频放在对应algo；task只提供调度节拍。
  */
@@ -203,38 +203,6 @@ static void data_refresh_all(void)
     }
 }
 
-/* ==================== WLED algorithm executor ====================
- * wled_algo owns brightness/thermal/ramp/fake-A2 state. This task only
- * advances it and performs the requested hardware operations. */
-static void wled_service_10ms(void)
-{
-    uint16_t pwm;
-    uint16_t pwm_out;
-    wled_port_cmd_t cmd;
-
-    WLED_AlgoTick10ms();
-
-    cmd = WLED_AlgoTakePortCommand();
-    if (cmd == WLED_PORT_CMD_A2_INSERT) {
-        SW6306_AlgoRequestA2PortEvent(1U);
-    } else if (cmd == WLED_PORT_CMD_A2_REMOVE) {
-        SW6306_AlgoRequestA2PortEvent(0U);
-    }
-
-    if (WLED_AlgoTakePwm(&pwm) != 0U) {
-        WLED_SetPwm(pwm);
-    }
-
-    /* 休眠门控绑定【实际 PWM 输出】，而不是 s_level（用户意图）。
-     * 原因：s_level 在收到开关请求时立刻置位，但 PWM 还要过计量通路门控
-     * （s_path_ok）和 160ms 渐变才会真正输出。若假插入口没确认（s_path_ok=0），
-     * s_level 已是 12 而 s_pwm 恒为 0 —— 此时若按 s_level 阻止休眠，
-     * 就会出现"灯没亮、却一直拒绝休眠、30s 倒计时被打断"的假激活状态。 */
-    pwm_out = WLED_AlgoGetPwm();
-    pm_api_set_sleep_block(PM_BLOCK_WLED, (pwm_out != 0U) ? 1U : 0U);
-    if (pwm_out != 0U) pm_api_refresh_idle();
-}
-
 /* load_task 任务入口：10ms 状态机（周期 500ms 刷新 + 请求即立即一轮完整读取）
  * 注：曾尝试"INT 刷新提醒驱动"（SD3078 在共用 INT 线上输出 2Hz，由 EXTI 通知本任务），
  * 因长期占用共用 INT 线已回滚，恢复为周期轮询 + 事件驱动。 */
@@ -247,8 +215,6 @@ void load_task(void *pvParameters)
     uint16_t sc7_temp_ticks = 0U;
     uint8_t sc7_configured = 0xFFU;
 
-    WLED_Init();
-    WLED_AlgoInit();
     SC7A20_AlgoInit();
 
     for (;;) {
@@ -348,10 +314,8 @@ void load_task(void *pvParameters)
                 }
             }
 
-            WLED_AlgoUpdate500ms();
         }
 
-        wled_service_10ms();
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
