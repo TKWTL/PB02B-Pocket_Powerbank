@@ -56,6 +56,8 @@ static volatile uint8_t s_sos_request; /* 1=start, 2=stop */
 static uint8_t s_sos_active;
 static uint8_t s_sos_off_tick;
 static uint32_t s_sos_elapsed_ms;
+static volatile uint8_t s_sos_progress;
+#define SOS_TRANSMIT_MS 2700U /* last short pulse ends at unit 27 */
 /* Morse ... --- ... with 100ms units. */
 static const uint8_t s_sos_pulse_start[] = {0U, 2U, 4U, 8U, 12U, 16U, 22U, 24U, 26U};
 
@@ -128,6 +130,7 @@ static void wled_set_pwm_now(uint16_t pwm)
 static void wled_protect_off(void)
 {
     s_protected = 1U;
+    s_sos_progress = 0U;
     s_sos_active = 0U;
     s_level = 0U;
     s_out = 0U;
@@ -215,6 +218,7 @@ static void wled_take_ui_requests(void)
         wled_set_brightness(0U);
         s_sos_active = (sos_req == 1U) ? 1U : 0U;
         s_sos_elapsed_ms = 0U;
+        s_sos_progress = 0U;
         s_sos_off_tick = 1U;
         if (s_sos_active != 0U) wled_set_brightness(WLED_BRIGHTNESS_MAX);
         return;
@@ -370,6 +374,7 @@ void WLED_AlgoInit(void)
     s_sos_request = 0U;
     s_sos_active = 0U;
     s_sos_off_tick = 0U;
+    s_sos_progress = 0U;
     s_sos_elapsed_ms = 0U;
 }
 
@@ -385,6 +390,11 @@ void WLED_AlgoRequestBrightnessStep(int8_t step)
     taskENTER_CRITICAL();
     s_step_request += step;
     taskEXIT_CRITICAL();
+}
+
+uint8_t WLED_AlgoSOSProgress(void)
+{
+    return s_sos_progress;
 }
 
 void WLED_AlgoRequestSOS(uint8_t enable)
@@ -410,11 +420,21 @@ static uint16_t wled_sos_pwm(void)
         s_sos_off_tick = 0U;
         return 0U;
     }
-    if (!wled_sw_mirror_valid() || s_limit == 0U) return 0U;
+    if (!wled_sw_mirror_valid() || s_limit == 0U) {
+        s_sos_progress = 0U;
+        return 0U;
+    }
 
     allowed = wled_level_to_pwm(s_limit);
     period = (1500UL * WLED_PWM_MAX + allowed - 1UL) / allowed;
     if (period < 5000UL) period = 5000UL;
+    if (s_sos_elapsed_ms < SOS_TRANSMIT_MS)
+        s_sos_progress = (uint8_t)(100U * s_sos_elapsed_ms / SOS_TRANSMIT_MS);
+    else if (s_sos_elapsed_ms < period)
+        s_sos_progress = (uint8_t)(100U * (s_sos_elapsed_ms - SOS_TRANSMIT_MS) /
+                                   (period - SOS_TRANSMIT_MS));
+    else
+        s_sos_progress = 100U;
     unit = s_sos_elapsed_ms / 100U;
 
     for (i = 0U; i < sizeof(s_sos_pulse_start); i++) {

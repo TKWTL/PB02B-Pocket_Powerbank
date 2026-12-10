@@ -4,10 +4,12 @@
 #include "menu.h"
 
 static lv_obj_t *s_sos_screen;
+static lv_obj_t *s_progress_fill;
+#define SOS_BAR_WIDTH 140
 
 static void sos_create(void)
 {
-    lv_obj_t *label;
+    lv_obj_t *label, *track;
     if (s_sos_screen) return;
 
     s_sos_screen = lv_obj_create(NULL);
@@ -18,7 +20,22 @@ static void sos_create(void)
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(label, menu_font_main(), 0);
-    lv_obj_center(label);
+    lv_obj_set_style_pad_all(s_sos_screen, 0, 0);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 0);
+
+    track = lv_obj_create(s_sos_screen);
+    lv_obj_remove_style_all(track);
+    lv_obj_set_size(track, SOS_BAR_WIDTH + 4, 6);
+    lv_obj_align(track, LV_ALIGN_BOTTOM_MID, 0, -1);
+    lv_obj_set_style_border_width(track, 1, 0);
+    lv_obj_set_style_border_color(track, lv_color_white(), 0);
+    lv_obj_remove_flag(track, LV_OBJ_FLAG_SCROLLABLE);
+    s_progress_fill = lv_obj_create(track);
+    lv_obj_remove_style_all(s_progress_fill);
+    lv_obj_set_size(s_progress_fill, 0, 2);
+    lv_obj_align(s_progress_fill, LV_ALIGN_LEFT_MID, 1, 0);
+    lv_obj_set_style_bg_color(s_progress_fill, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(s_progress_fill, LV_OPA_COVER, 0);
 
     WLED_AlgoRequestSOS(1U);
 }
@@ -30,7 +47,11 @@ static void sos_activate(void)
 
 static void sos_run(app_action_t action)
 {
-    if (action != APP_ACTION_NONE) menu_app_exit();
+    if (action != APP_ACTION_NONE) {
+        menu_app_exit();
+        return;
+    }
+    lv_obj_set_width(s_progress_fill, SOS_BAR_WIDTH * WLED_AlgoSOSProgress() / 100U);
 }
 
 static void sos_destroy(void)

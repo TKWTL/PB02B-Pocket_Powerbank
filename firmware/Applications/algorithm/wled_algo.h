@@ -44,6 +44,7 @@ void WLED_AlgoInit(void);
 /* UI thread: RAM-only requests. */
 void WLED_AlgoRequestToggle(void);
 void WLED_AlgoRequestBrightnessStep(int8_t step);
+uint8_t WLED_AlgoSOSProgress(void); /* 0..100 within transmit or cooling phase */
 void WLED_AlgoRequestSOS(uint8_t enable); /* overrides normal light, never restores */
 
 /* 10ms由load_task驱动，A2事件通过SW6306任务执行。 */
