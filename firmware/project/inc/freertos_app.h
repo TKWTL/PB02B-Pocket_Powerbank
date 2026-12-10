@@ -39,28 +39,36 @@
 /* add user code end exported macro */
 
 /* task handler */
-extern TaskHandle_t ui_task_handle;
-extern TaskHandle_t powerdown_task_handle;
-extern TaskHandle_t button_task_handle;
-extern TaskHandle_t SW6306_task_handle;
+extern TaskHandle_t UI_Task_handle;
+extern TaskHandle_t Powerdown_Task_handle;
+extern TaskHandle_t Button_Task_handle;
+extern TaskHandle_t SW6306_Task_handle;
 extern TaskHandle_t Load_Task_handle;
+extern TaskHandle_t Watchdog_Task_handle;
+extern TaskHandle_t Sensor_Task_handle;
 /* variables for task tcb and stack */
 extern StackType_t my_task01_stack[1280];
 extern StackType_t my_task02_stack[256];
-extern StackType_t my_task03_stack[256];
+extern StackType_t my_task03_stack[128];
 extern StackType_t my_task04_stack[256];
 extern StackType_t my_task05_stack[256];
+extern StackType_t my_task06_stack[128];
+extern StackType_t my_task07_stack[256];
 extern StaticTask_t my_task01_buffer;
 extern StaticTask_t my_task02_buffer;
 extern StaticTask_t my_task03_buffer;
 extern StaticTask_t my_task04_buffer;
 extern StaticTask_t my_task05_buffer;
+extern StaticTask_t my_task06_buffer;
+extern StaticTask_t my_task07_buffer;
 /* declaration for task function */
-void ui_task_func(void *pvParameters);
-void powerdown_task_func(void *pvParameters);
-void button_task_func(void *pvParameters);
-void SW6306_task_func(void *pvParameters);
+void ui_task(void *pvParameters);
+void powerdown_task(void *pvParameters);
+void button_task(void *pvParameters);
+void sw6306_task(void *pvParameters);
 void load_task(void *pvParameters);
+void watchdog_task(void *pvParameters);
+void sensor_task(void *pvParameters);
 
 /* mutex handler */
 extern SemaphoreHandle_t mutex_i2c_handle;

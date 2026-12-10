@@ -45,22 +45,28 @@
 /* add user code end 0 */
 
 /* task handler */
-TaskHandle_t ui_task_handle;
-TaskHandle_t powerdown_task_handle;
-TaskHandle_t button_task_handle;
-TaskHandle_t SW6306_task_handle;
+TaskHandle_t UI_Task_handle;
+TaskHandle_t Powerdown_Task_handle;
+TaskHandle_t Button_Task_handle;
+TaskHandle_t SW6306_Task_handle;
 TaskHandle_t Load_Task_handle;
+TaskHandle_t Watchdog_Task_handle;
+TaskHandle_t Sensor_Task_handle;
 /* variables for task tcb and stack */
 StackType_t my_task01_stack[1280];
 StackType_t my_task02_stack[256];
-StackType_t my_task03_stack[256];
+StackType_t my_task03_stack[128];
 StackType_t my_task04_stack[256];
 StackType_t my_task05_stack[256];
+StackType_t my_task06_stack[128];
+StackType_t my_task07_stack[256];
 StaticTask_t my_task01_buffer;
 StaticTask_t my_task02_buffer;
 StaticTask_t my_task03_buffer;
 StaticTask_t my_task04_buffer;
 StaticTask_t my_task05_buffer;
+StaticTask_t my_task06_buffer;
+StaticTask_t my_task07_buffer;
 
 /* mutex handler */
 SemaphoreHandle_t mutex_i2c_handle;
@@ -131,39 +137,39 @@ void vApplicationIdleHook( void )
   */
 void freertos_task_create(void)
 {
-  /* create the ui_task task by static */
-  ui_task_handle = xTaskCreateStatic(ui_task_func,
-                                       "ui_task",
+  /* create the UI_Task task by static */
+  UI_Task_handle = xTaskCreateStatic(ui_task,
+                                       "UI_Task",
                                        1280,
                                        NULL,
-                                       14,
+                                       12,
                                        my_task01_stack,
                                        &my_task01_buffer);
 
-  /* create the powerdown_task task by static */
-  powerdown_task_handle = xTaskCreateStatic(powerdown_task_func,
-                                       "powerdown_task",
-                                       256,
-                                       NULL,
-                                       15,
-                                       my_task02_stack,
-                                       &my_task02_buffer);
-
-  /* create the button_task task by static */
-  button_task_handle = xTaskCreateStatic(button_task_func,
-                                       "button_task",
-                                       sizeof(my_task03_stack) / sizeof(my_task03_stack[0]),
-                                       NULL,
-                                       15,
-                                       my_task03_stack,
-                                       &my_task03_buffer);
-
-  /* create the SW6306_task task by static */
-  SW6306_task_handle = xTaskCreateStatic(SW6306_task_func,
-                                       "SW6306_task",
+  /* create the Powerdown_Task task by static */
+  Powerdown_Task_handle = xTaskCreateStatic(powerdown_task,
+                                       "Powerdown_Task",
                                        256,
                                        NULL,
                                        14,
+                                       my_task02_stack,
+                                       &my_task02_buffer);
+
+  /* create the Button_Task task by static */
+  Button_Task_handle = xTaskCreateStatic(button_task,
+                                       "Button_Task",
+                                       128,
+                                       NULL,
+                                       14,
+                                       my_task03_stack,
+                                       &my_task03_buffer);
+
+  /* create the SW6306_Task task by static */
+  SW6306_Task_handle = xTaskCreateStatic(sw6306_task,
+                                       "SW6306_Task",
+                                       256,
+                                       NULL,
+                                       13,
                                        my_task04_stack,
                                        &my_task04_buffer);
 
@@ -172,9 +178,27 @@ void freertos_task_create(void)
                                        "Load_Task",
                                        256,
                                        NULL,
-                                       14,
+                                       11,
                                        my_task05_stack,
                                        &my_task05_buffer);
+
+  /* create the Watchdog_Task task by static */
+  Watchdog_Task_handle = xTaskCreateStatic(watchdog_task,
+                                       "Watchdog_Task",
+                                       128,
+                                       NULL,
+                                       15,
+                                       my_task06_stack,
+                                       &my_task06_buffer);
+
+  /* create the Sensor_Task task by static */
+  Sensor_Task_handle = xTaskCreateStatic(sensor_task,
+                                       "Sensor_Task",
+                                       256,
+                                       NULL,
+                                       12,
+                                       my_task07_stack,
+                                       &my_task07_buffer);
 }
 
 /**
@@ -223,106 +247,106 @@ void wk_freertos_init(void)
 }
 
 /**
-  * @brief ui_task function.
+  * @brief UI_Task function.
   * @param  none
   * @retval none
   */
-__WEAK void ui_task_func(void *pvParameters)
+__WEAK void ui_task(void *pvParameters)
 {
-  /* add user code begin ui_task_func 0 */
+  /* add user code begin ui_task 0 */
 
-  /* add user code end ui_task_func 0 */
+  /* add user code end ui_task 0 */
 
-  /* add user code begin ui_task_func 2 */
+  /* add user code begin ui_task 2 */
 
-  /* add user code end ui_task_func 2 */
+  /* add user code end ui_task 2 */
 
   /* Infinite loop */
   while(1)
   {
-  /* add user code begin ui_task_func 1 */
+  /* add user code begin ui_task 1 */
 
-     vTaskDelay(1);
+    vTaskDelay(1);
 
-  /* add user code end ui_task_func 1 */
+  /* add user code end ui_task 1 */
   }
 }
 
 /**
-  * @brief powerdown_task function.
+  * @brief Powerdown_Task function.
   * @param  none
   * @retval none
   */
-__WEAK void powerdown_task_func(void *pvParameters)
+__WEAK void powerdown_task(void *pvParameters)
 {
-  /* add user code begin powerdown_task_func 0 */
+  /* add user code begin powerdown_task 0 */
 
-  /* add user code end powerdown_task_func 0 */
+  /* add user code end powerdown_task 0 */
 
-  /* add user code begin powerdown_task_func 2 */
+  /* add user code begin powerdown_task 2 */
 
-  /* add user code end powerdown_task_func 2 */
+  /* add user code end powerdown_task 2 */
 
   /* Infinite loop */
   while(1)
   {
-  /* add user code begin powerdown_task_func 1 */
+  /* add user code begin powerdown_task 1 */
 
     vTaskDelay(1);
 
-  /* add user code end powerdown_task_func 1 */
+  /* add user code end powerdown_task 1 */
   }
 }
 
 /**
-  * @brief button_task function.
+  * @brief Button_Task function.
   * @param  none
   * @retval none
   */
-__WEAK void button_task_func(void *pvParameters)
+__WEAK void button_task(void *pvParameters)
 {
-  /* add user code begin button_task_func 0 */
+  /* add user code begin button_task 0 */
 
-  /* add user code end button_task_func 0 */
+  /* add user code end button_task 0 */
 
-  /* add user code begin button_task_func 2 */
+  /* add user code begin button_task 2 */
 
-  /* add user code end button_task_func 2 */
+  /* add user code end button_task 2 */
 
   /* Infinite loop */
   while(1)
   {
-  /* add user code begin button_task_func 1 */
+  /* add user code begin button_task 1 */
 
     vTaskDelay(1);
 
-  /* add user code end button_task_func 1 */
+  /* add user code end button_task 1 */
   }
 }
 
 /**
-  * @brief SW6306_task function.
+  * @brief SW6306_Task function.
   * @param  none
   * @retval none
   */
-__WEAK void SW6306_task_func(void *pvParameters)
+__WEAK void sw6306_task(void *pvParameters)
 {
-  /* add user code begin SW6306_task_func 0 */
+  /* add user code begin sw6306_task 0 */
 
-  /* add user code end SW6306_task_func 0 */
+  /* add user code end sw6306_task 0 */
 
-  /* add user code begin SW6306_task_func 2 */
+  /* add user code begin sw6306_task 2 */
 
-  /* add user code end SW6306_task_func 2 */
+  /* add user code end sw6306_task 2 */
 
   /* Infinite loop */
   while(1)
   {
-  /* add user code begin SW6306_task_func 1 */
+  /* add user code begin sw6306_task 1 */
 
     vTaskDelay(1);
 
-  /* add user code end SW6306_task_func 1 */
+  /* add user code end sw6306_task 1 */
   }
 }
 
@@ -349,6 +373,58 @@ __WEAK void load_task(void *pvParameters)
     vTaskDelay(1);
 
   /* add user code end load_task 1 */
+  }
+}
+
+/**
+  * @brief Watchdog_Task function.
+  * @param  none
+  * @retval none
+  */
+__WEAK void watchdog_task(void *pvParameters)
+{
+  /* add user code begin watchdog_task 0 */
+
+  /* add user code end watchdog_task 0 */
+
+  /* add user code begin watchdog_task 2 */
+
+  /* add user code end watchdog_task 2 */
+
+  /* Infinite loop */
+  while(1)
+  {
+  /* add user code begin watchdog_task 1 */
+
+    vTaskDelay(1);
+
+  /* add user code end watchdog_task 1 */
+  }
+}
+
+/**
+  * @brief Sensor_Task function.
+  * @param  none
+  * @retval none
+  */
+__WEAK void sensor_task(void *pvParameters)
+{
+  /* add user code begin sensor_task 0 */
+
+  /* add user code end sensor_task 0 */
+
+  /* add user code begin sensor_task 2 */
+
+  /* add user code end sensor_task 2 */
+
+  /* Infinite loop */
+  while(1)
+  {
+  /* add user code begin sensor_task 1 */
+
+    vTaskDelay(1);
+
+  /* add user code end sensor_task 1 */
   }
 }
 

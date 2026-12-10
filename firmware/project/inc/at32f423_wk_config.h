@@ -174,6 +174,9 @@ extern "C" {
   /* init usart1 function. */
   void wk_usart1_init(void);
 
+  /* init wwdt function. */
+  void wk_wwdt_init(void);
+
   /* init dma1 channel1 */
   void wk_dma1_channel1_init(void);
 

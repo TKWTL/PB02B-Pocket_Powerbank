@@ -73,8 +73,8 @@
   *         - sclk                = 150000000
   *         - ahbdiv              = 1
   *         - ahbclk              = 150000000
-  *         - apb1div             = 2
-  *         - apb1clk             = 75000000
+  *         - apb1div             = 4
+  *         - apb1clk             = 37500000
   *         - apb2div             = 2
   *         - apb2clk             = 75000000
   *         - pll_ns              = 75
@@ -147,7 +147,7 @@ void wk_system_clock_config(void)
   crm_apb2_div_set(CRM_APB2_DIV_2);
 
   /* config apb1clk, the maximum frequency of APB1 clock is 120 MHz  */
-  crm_apb1_div_set(CRM_APB1_DIV_2);
+  crm_apb1_div_set(CRM_APB1_DIV_4);
 
   /* enable auto step mode */
   crm_auto_step_mode_enable(TRUE);
@@ -192,6 +192,9 @@ void wk_periph_clock_config(void)
   /* enable tmr7 periph clock */
   crm_periph_clock_enable(CRM_TMR7_PERIPH_CLOCK, TRUE);
 
+  /* enable wwdt periph clock */
+  crm_periph_clock_enable(CRM_WWDT_PERIPH_CLOCK, TRUE);
+
   /* enable spi3 periph clock */
   crm_periph_clock_enable(CRM_SPI3_PERIPH_CLOCK, TRUE);
 
@@ -204,7 +207,8 @@ void wk_periph_clock_config(void)
   /* enable usart1 periph clock */
   crm_periph_clock_enable(CRM_USART1_PERIPH_CLOCK, TRUE);
 
-  /* ADC1时钟由load_task内的MCU测量服务按需开启。 */
+  /* enable adc1 periph clock */
+  crm_periph_clock_enable(CRM_ADC1_PERIPH_CLOCK, TRUE);
 
   /* enable scfg periph clock */
   crm_periph_clock_enable(CRM_SCFG_PERIPH_CLOCK, TRUE);
@@ -477,7 +481,7 @@ void wk_i2c1_init(void)
   /* config i2c1 clock source */
   crm_i2c_clock_select(CRM_I2C1, CRM_I2C_CLOCK_SOURCE_PCLK);
   
-  i2c_init(I2C1, 15, 0x40E04141);
+  i2c_init(I2C1, 8, 0x20C03636);
   i2c_own_address1_set(I2C1, I2C_ADDRESS_MODE_7BIT, 0x0);
   i2c_ack_enable(I2C1, TRUE);
   i2c_clock_stretch_enable(I2C1, TRUE);
@@ -537,7 +541,7 @@ void wk_adc1_init(void)
   adc_resolution_set(ADC1, ADC_RESOLUTION_12B);
 
   /* adc_ordinary_conversionmode---------------------------------------------------- */
-  adc_ordinary_channel_set(ADC1, ADC_CHANNEL_17, 1, ADC_SAMPLETIME_92_5);
+  adc_ordinary_channel_set(ADC1, ADC_CHANNEL_16, 1, ADC_SAMPLETIME_92_5);
 
   /* When "ADC_ORDINARY_TRIG_SOFTWARE" is selected, user can only use software trigger. \
   The software trigger function is adc_ordinary_software_trigger_enable(ADCx, TRUE); */
@@ -714,7 +718,7 @@ void wk_spi3_init(void)
   spi_init_struct.master_slave_mode = SPI_MODE_MASTER;
   spi_init_struct.frame_bit_num = SPI_FRAME_8BIT;
   spi_init_struct.first_bit_transmission = SPI_FIRST_BIT_MSB;
-  spi_init_struct.mclk_freq_division = SPI_MCLK_DIV_3;
+  spi_init_struct.mclk_freq_division = SPI_MCLK_DIV_2;
   spi_init_struct.clock_polarity = SPI_CLOCK_POLARITY_LOW;
   spi_init_struct.clock_phase = SPI_CLOCK_PHASE_1EDGE;
   spi_init_struct.cs_mode_selection = SPI_CS_HARDWARE_MODE;
@@ -757,6 +761,34 @@ void wk_crc_init(void)
   /* add user code begin crc_init 1 */
 
   /* add user code end crc_init 1 */
+}
+
+/**
+  * @brief  init wwdt function.
+  * @param  none
+  * @retval none
+  */
+void wk_wwdt_init(void)
+{
+  /* add user code begin wwdt_init 0 */
+
+  /* add user code end wwdt_init 0 */
+
+  wwdt_reset();
+  wwdt_divider_set(WWDT_PCLK1_DIV_32768);
+  wwdt_window_counter_set(0x7F);
+  wwdt_counter_set(0x7F);
+
+  /* add user code begin wwdt_init 1 */
+
+  /* add user code end wwdt_init 1 */
+
+  /* if enabled, please feed the dog through wwdt_counter_set() function */
+  //wwdt_enable(0x7F);
+
+  /* add user code begin wwdt_init 2 */
+
+  /* add user code end wwdt_init 2 */
 }
 
 /**

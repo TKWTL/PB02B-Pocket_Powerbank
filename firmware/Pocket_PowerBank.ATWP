@@ -49,11 +49,11 @@
             <ModeSub name="I2C" value="I2C"/>
         </Mode>
         <Parameters>
-            <ParametersSub name="Digital_Filter" value="15"/>
-            <ParametersSub name="Digital_Filter_Time" value="200"/>
+            <ParametersSub name="Digital_Filter" value="8"/>
+            <ParametersSub name="Digital_Filter_Time" value="213"/>
             <ParametersSub name="Rise_Time" value="600"/>
             <ParametersSub name="Fall_Time" value="50"/>
-            <ParametersSub name="Timing_Configuration_Value" value="0x40E04141"/>
+            <ParametersSub name="Timing_Configuration_Value" value="0x20C03636"/>
             <ParametersSub name="DualAddressMode" value="DISABLE"/>
         </Parameters>
     </I2C1>
@@ -66,7 +66,8 @@
             <ParametersSub name="TransmissionMode" value="SPI_TRANSMIT_FULL_DUPLEX"/>
             <ParametersSub name="Mode" value="SPI_MODE_MASTER"/>
             <ParametersSub name="FirstBit" value="SPI_FIRST_BIT_MSB"/>
-            <ParametersSub name="ClockFrequency" value="25000000"/>
+            <ParametersSub name="ClkDivision" value="SPI_MCLK_DIV_2"/>
+            <ParametersSub name="ClockFrequency" value="18750000"/>
         </Parameters>
     </SPI3>
     <SYSTEM>
@@ -100,6 +101,16 @@
             <ParametersSub name="RealBaudRate" value="115207"/>
         </Parameters>
     </USART1>
+    <WWDT>
+        <Mode>
+            <ModeSub name="WWDT_State" value="TRUE"/>
+        </Mode>
+        <Parameters>
+            <ParametersSub name="Prescaler" value="WWDT_PCLK1_DIV_32768"/>
+            <ParametersSub name="Window" value="0x7F"/>
+            <ParametersSub name="Counter" value="0x7F"/>
+        </Parameters>
+    </WWDT>
     <FREERTOS>
         <Mode>
             <ModeSub name="Activated" value="TRUE"/>
@@ -117,10 +128,10 @@
         </Parameters>
         <Tasks>
             <ParametersGroup>
-                <ParametersSub name="TaskName" value="ui_task"/>
-                <ParametersSub name="TaskPriority" value="14"/>
+                <ParametersSub name="TaskName" value="UI_Task"/>
+                <ParametersSub name="TaskPriority" value="12"/>
                 <ParametersSub name="TaskStackSize" value="1280"/>
-                <ParametersSub name="TaskEntryFunction" value="ui_task_func"/>
+                <ParametersSub name="TaskEntryFunction" value="ui_task"/>
                 <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
                 <ParametersSub name="TaskParameters" value="NULL"/>
                 <ParametersSub name="TaskAllocation" value="Static"/>
@@ -128,10 +139,10 @@
                 <ParametersSub name="TaskBuffer" value="my_task01_buffer"/>
             </ParametersGroup>
             <ParametersGroup>
-                <ParametersSub name="TaskName" value="powerdown_task"/>
-                <ParametersSub name="TaskPriority" value="15"/>
+                <ParametersSub name="TaskName" value="Powerdown_Task"/>
+                <ParametersSub name="TaskPriority" value="14"/>
                 <ParametersSub name="TaskStackSize" value="256"/>
-                <ParametersSub name="TaskEntryFunction" value="powerdown_task_func"/>
+                <ParametersSub name="TaskEntryFunction" value="powerdown_task"/>
                 <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
                 <ParametersSub name="TaskParameters" value="NULL"/>
                 <ParametersSub name="TaskAllocation" value="Static"/>
@@ -139,10 +150,10 @@
                 <ParametersSub name="TaskBuffer" value="my_task02_buffer"/>
             </ParametersGroup>
             <ParametersGroup>
-                <ParametersSub name="TaskName" value="button_task"/>
-                <ParametersSub name="TaskPriority" value="15"/>
+                <ParametersSub name="TaskName" value="Button_Task"/>
+                <ParametersSub name="TaskPriority" value="14"/>
                 <ParametersSub name="TaskStackSize" value="128"/>
-                <ParametersSub name="TaskEntryFunction" value="button_task_func"/>
+                <ParametersSub name="TaskEntryFunction" value="button_task"/>
                 <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
                 <ParametersSub name="TaskParameters" value="NULL"/>
                 <ParametersSub name="TaskAllocation" value="Static"/>
@@ -150,10 +161,10 @@
                 <ParametersSub name="TaskBuffer" value="my_task03_buffer"/>
             </ParametersGroup>
             <ParametersGroup>
-                <ParametersSub name="TaskName" value="SW6306_task"/>
-                <ParametersSub name="TaskPriority" value="14"/>
+                <ParametersSub name="TaskName" value="SW6306_Task"/>
+                <ParametersSub name="TaskPriority" value="13"/>
                 <ParametersSub name="TaskStackSize" value="256"/>
-                <ParametersSub name="TaskEntryFunction" value="SW6306_task_func"/>
+                <ParametersSub name="TaskEntryFunction" value="sw6306_task"/>
                 <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
                 <ParametersSub name="TaskParameters" value="NULL"/>
                 <ParametersSub name="TaskAllocation" value="Static"/>
@@ -162,7 +173,7 @@
             </ParametersGroup>
             <ParametersGroup>
                 <ParametersSub name="TaskName" value="Load_Task"/>
-                <ParametersSub name="TaskPriority" value="14"/>
+                <ParametersSub name="TaskPriority" value="11"/>
                 <ParametersSub name="TaskStackSize" value="256"/>
                 <ParametersSub name="TaskEntryFunction" value="load_task"/>
                 <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
@@ -170,6 +181,28 @@
                 <ParametersSub name="TaskAllocation" value="Static"/>
                 <ParametersSub name="TaskStackBuffer" value="my_task05_stack"/>
                 <ParametersSub name="TaskBuffer" value="my_task05_buffer"/>
+            </ParametersGroup>
+            <ParametersGroup>
+                <ParametersSub name="TaskName" value="Watchdog_Task"/>
+                <ParametersSub name="TaskPriority" value="15"/>
+                <ParametersSub name="TaskStackSize" value="128"/>
+                <ParametersSub name="TaskEntryFunction" value="watchdog_task"/>
+                <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
+                <ParametersSub name="TaskParameters" value="NULL"/>
+                <ParametersSub name="TaskAllocation" value="Static"/>
+                <ParametersSub name="TaskStackBuffer" value="my_task06_stack"/>
+                <ParametersSub name="TaskBuffer" value="my_task06_buffer"/>
+            </ParametersGroup>
+            <ParametersGroup>
+                <ParametersSub name="TaskName" value="Sensor_Task"/>
+                <ParametersSub name="TaskPriority" value="12"/>
+                <ParametersSub name="TaskStackSize" value="256"/>
+                <ParametersSub name="TaskEntryFunction" value="sensor_task"/>
+                <ParametersSub name="TaskCodeGenerationOption" value="AsWeak"/>
+                <ParametersSub name="TaskParameters" value="NULL"/>
+                <ParametersSub name="TaskAllocation" value="Static"/>
+                <ParametersSub name="TaskStackBuffer" value="my_task07_stack"/>
+                <ParametersSub name="TaskBuffer" value="my_task07_buffer"/>
             </ParametersGroup>
         </Tasks>
         <Mutexes>
@@ -212,6 +245,7 @@
         <SVC_Handler>1;0;0;0;0;0</SVC_Handler>
         <PendSV_Handler>1;15;0;1;0;0</PendSV_Handler>
         <SysTick_Handler>1;15;0;1;0;1</SysTick_Handler>
+        <WWDT_IRQHandler>0;5;0;1;0;0</WWDT_IRQHandler>
         <FLASH_IRQHandler>0;5;0;1;0;0</FLASH_IRQHandler>
         <CRM_IRQHandler>0;5;0;1;0;0</CRM_IRQHandler>
         <EXINT0_IRQHandler>1;5;0;1;0;1</EXINT0_IRQHandler>
@@ -293,7 +327,7 @@
         <pllfr>2</pllfr>
         <sclkselect>1</sclkselect>
         <ahbdiv>1</ahbdiv>
-        <apb1div>2</apb1div>
+        <apb1div>4</apb1div>
         <apb2div>2</apb2div>
         <usbdiv>6.0</usbdiv>
         <hicktousb>1</hicktousb>
@@ -338,7 +372,7 @@
     </PINInfo>
     <ProjectInfomation>
         <ProjectName>Pocket_PowerBank</ProjectName>
-        <ProjectLocation>E:/Embedded_Full_ENG_Path/PB02B-Pocket_PowerBank/firmware</ProjectLocation>
+        <ProjectLocation>E:/Embedded_Full_ENG_Path/PB02B-Pocket_PowerBank/Firmware</ProjectLocation>
         <ToolchainIDE>MDK_V5</ToolchainIDE>
         <ARMCompiler>1</ARMCompiler>
         <BackupCode>false</BackupCode>
@@ -368,5 +402,6 @@
         <RankSub RankNum="51" FixPosFlag="FALSE" FuncName="wk_crc_init" InstanceName="CRC" CodeSection="crc function" MainDoNotCallFlag="FALSE"/>
         <RankSub RankNum="55" FixPosFlag="FALSE" FuncName="wk_exint_config" InstanceName="EXINT" CodeSection="exint function" MainDoNotCallFlag="FALSE"/>
         <RankSub RankNum="56" FixPosFlag="FALSE" FuncName="wk_tmr1_init" InstanceName="TMR1" CodeSection="tmr1 function" MainDoNotCallFlag="FALSE"/>
+        <RankSub RankNum="53" FixPosFlag="FALSE" FuncName="wk_wwdt_init" InstanceName="WWDT" CodeSection="wwdt function" MainDoNotCallFlag="FALSE"/>
     </FunctionRankInfo>
 </Root>

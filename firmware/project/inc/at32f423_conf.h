@@ -66,7 +66,7 @@ extern "C" {
 #define DEBUG_MODULE_ENABLED
 #define FLASH_MODULE_ENABLED
 #define CRC_MODULE_ENABLED
-/*#define WWDT_MODULE_ENABLED---------------------*/
+#define WWDT_MODULE_ENABLED
 /*#define WDT_MODULE_ENABLED----------------------*/
 #define EXINT_MODULE_ENABLED
 /*#define XMC_MODULE_ENABLED----------------------*/

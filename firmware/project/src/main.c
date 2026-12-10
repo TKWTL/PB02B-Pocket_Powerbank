@@ -173,7 +173,8 @@ int main(void)
   /* init gpio function. */
   wk_gpio_config();
 
-  /* ADC1改为Status/System页按需采样，启动时绝不使能模拟模块。 */
+  /* init adc1 function. */
+  wk_adc1_init();
 
   /* init dma1 channel1 */
   wk_dma1_channel1_init();
@@ -225,6 +226,9 @@ int main(void)
 
   /* init tmr1 function. */
   wk_tmr1_init();
+
+  /* init wwdt function. */
+  wk_wwdt_init();
 
   /* add user code begin 2 */
     //上电 banner：复位原因 + 崩溃现场 + 项目/固件/硬件信息（USART1 已初始化）
