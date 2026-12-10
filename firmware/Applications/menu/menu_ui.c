@@ -939,7 +939,7 @@ static void icon_apply_positions(const menu_state_t *st, uint8_t n)
  * UI 只读load_task已更新的镜像；无效时先隐藏，避免首次渲染闪 --:--。 */
 static void icon_clock_tick(lv_timer_t *t)
 {
-    char buf[8];
+    char buf[sizeof("00#000000 :#00")];
     (void)t;
     if (!s_icon_page) {
         return;
@@ -951,8 +951,11 @@ static void icon_clock_tick(lv_timer_t *t)
         return;
     }
     /* 时间镜像由 load_task 周期更新，UI 只读，不访问 I2C */
-    mini_snprintf(buf, sizeof(buf), (SD3078_ReadSec() & 1U) ? "%02u %02u" : "%02u:%02u",
-                  (unsigned)SD3078_ReadHour(), (unsigned)SD3078_ReadMin());
+    /* 始终排版同一个冒号，只切换颜色，避免比例字体的空格改变时钟宽度。 */
+    const menu_theme_t *theme = menu_theme_get();
+    lv_color_t colon = (SD3078_ReadSec() & 1U) ? theme->bg : theme->primary;
+    mini_snprintf(buf, sizeof(buf), "%02u#%06lX :#%02u", (unsigned)SD3078_ReadHour(),
+                  (unsigned long)(lv_color_to_u32(colon) & 0xFFFFFFU), (unsigned)SD3078_ReadMin());
     lv_label_set_text(s_icon_clock, buf);
     lv_obj_remove_flag(s_icon_clock, LV_OBJ_FLAG_HIDDEN);
 }
@@ -1607,6 +1610,7 @@ lv_obj_t *menu_ui_create(void)
     lv_obj_add_flag(s_icon_hint, LV_OBJ_FLAG_HIDDEN);
 
     s_icon_clock = lv_label_create(s_scr);
+    lv_label_set_recolor(s_icon_clock, true);
     lv_obj_align(s_icon_clock, LV_ALIGN_TOP_RIGHT, -3, ICON_TOP_Y);
     lv_obj_set_style_text_font(s_icon_clock, &lv_font_menucn_12, 0);
     lv_obj_set_height(s_icon_clock, one_line);
