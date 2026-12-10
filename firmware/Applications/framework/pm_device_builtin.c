@@ -1,3 +1,4 @@
+#include "framework/watchdog.h"
 #include "pm_device.h"
 
 #include "drivers.h"   /* GC9D01 */
@@ -107,10 +108,14 @@ static void pm_at32_deepsleep(void *ctx)
 {
     (void)ctx;
     /* ③ 挂起 FreeRTOS 调度器：防止休眠过程中其他任务启动新的事务 */
+    if (!Watchdog_PM_Begin()) return;
+    I2C_Suspend();
     vTaskSuspendAll();
+    Watchdog_PM_Checkpoint(2);
 
     /* ④ 忙等 10ms：确认无残留总线中断待处理（调度器已挂起，无新事务） */
     wk_delay_ms(10);
+    Watchdog_PM_Checkpoint(3);
 
     /* ④b 日志排空后，把 UART/LCD 的驱动脚放成高阻（睡眠期不再对外驱动） */
     pm_sleep_pins_idle();
@@ -176,12 +181,14 @@ static void pm_at32_deepsleep(void *ctx)
      * 唤醒路径先开 HICK、不依赖 LICK，因此不需要恢复代码。 */
     crm_clock_source_enable(CRM_CLOCK_SOURCE_LICK, FALSE);
 
+    Watchdog_PM_Checkpoint(4);
     pwc_deep_sleep_mode_enter(PWC_DEEP_SLEEP_ENTER_WFI);
 
     /* ──── 唤醒后 ──── */
 
     /* ★ 清除 SLEEPDEEP 位：AT32 库函数未在唤醒后清除此位，
        否则下次空闲钩子执行 __WFI() 会再次进入 DeepSleep */
+    Watchdog_PM_Checkpoint(5);
     SCB->SCR &= ~(uint32_t)SCB_SCR_SLEEPDEEP_Msk;
 
     /* ── 恢复 LDO 电压至 1.3V ──
@@ -206,13 +213,14 @@ static void pm_at32_deepsleep(void *ctx)
     crm_pll_config(CRM_PLL_SOURCE_HICK, 75, 1, CRM_PLL_FR_2);   /* 150MHz: HICK×75/1/2 */
     crm_ahb_div_set(CRM_AHB_DIV_1);                             /* AHB = 系统时钟 /1 */
     crm_apb2_div_set(CRM_APB2_DIV_2);                           /* APB2 = AHB /2 */
-    crm_apb1_div_set(CRM_APB1_DIV_2);                           /* APB1 = AHB /2 */
+    crm_apb1_div_set(CRM_APB1_DIV_4);                           /* APB1 = 37.5 MHz */
     crm_clock_source_enable(CRM_CLOCK_SOURCE_PLL, TRUE);         /* 使能 PLL */
     while (crm_flag_get(CRM_PLL_STABLE_FLAG) != SET);           /* 等待 PLL 锁定 */
     crm_auto_step_mode_enable(TRUE); /* 150MHz >108MHz，与上电初始化相同 */
     crm_sysclk_switch(CRM_SCLK_PLL);
     while (crm_sysclk_switch_status_get() != CRM_SCLK_PLL);
     crm_auto_step_mode_enable(FALSE);
+    Watchdog_PM_Checkpoint(6);
     system_core_clock_update();                                   /* 更新全局时钟变量 */
 
 
@@ -236,12 +244,15 @@ static void pm_at32_deepsleep(void *ctx)
 
     /* 时钟树和外设均已恢复，先把 UART/LCD 引脚恢复成产品配置（LCD VDD 也在这里上电），
      * 再开启 tick 与 RTOS 调度——否则唤醒后第一句 printf / 第一次刷屏会发不出去。 */
+    Watchdog_PM_Checkpoint(7);
     pm_sleep_pins_restore();
 
     /* 不在PM恢复时重新开启ADC1：只有Status/System页采样请求会在
      * load_task上电并校准，采样结束立即关闭。 */
 
     SysTick->CTRL |= (uint32_t)SysTick_CTRL_TICKINT_Msk;
+    I2C_Resume();
+    Watchdog_PM_End();
     xTaskResumeAll();
 
 

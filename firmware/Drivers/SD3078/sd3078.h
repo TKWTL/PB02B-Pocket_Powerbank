@@ -53,8 +53,8 @@ extern "C" {
 #define SD3078_SPAWN_ARGS(func,...)                             SD3078_EXEC(func(__VA_ARGS__))
 #define SD3078_UNTIL(cond)  do { (void)(cond); } while (0)
 #define SD3078_FUNC_END     return __sd_status
-#define SD3078_MUTEX_TAKE   xSemaphoreTake(mutex_i2c_handle, portMAX_DELAY)
-#define SD3078_MUTEX_GIVE   xSemaphoreGive(mutex_i2c_handle)
+#define SD3078_MUTEX_TAKE   do { if (!I2C_Lock()) return I2C_ERR_TIMEOUT; } while (0)
+#define SD3078_MUTEX_GIVE   I2C_Unlock()
 
 /* ==================== 时间结构体 ====================
  * RTC 0x00~0x06 使用「秒 分 时 周 日 月 年」7 字节结构，固定 24h。

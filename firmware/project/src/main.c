@@ -32,6 +32,7 @@
 /* private includes ----------------------------------------------------------*/
 /* add user code begin private includes */
 #include "bsp_usart.h"
+#include "framework/watchdog.h"
 #include "at32f423_int.h"
 /* add user code end private includes */
 
@@ -99,6 +100,7 @@ static void boot_print_banner(void)
     USART_Printf("========================================\r\n");
 
     /* 复位原因（崩溃优先：异常自动复位有完整现场，不再打印原始标志值） */
+    Watchdog_BootReport(s_boot_reset_flags & (1U << 4));
     if(g_hardfault.magic == 0xFA17CA11UL)
     {
         USART_Printf("[BOOT] Reset: CRASH (auto-reset, see dump)\r\n");

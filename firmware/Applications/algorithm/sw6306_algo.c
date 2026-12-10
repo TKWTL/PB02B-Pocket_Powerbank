@@ -95,6 +95,7 @@ static void sw6306_algo_set_command(uint16_t mask)
     taskENTER_CRITICAL();
     s_commands |= mask;
     taskEXIT_CRITICAL();
+    SW6306_TaskRequestService();
 }
 
 static uint16_t sw6306_algo_take_commands(void)
@@ -925,6 +926,7 @@ void SW6306_AlgoRequestA2PortEvent(uint8_t insert)
     taskENTER_CRITICAL();
     s_a2_port_request = (insert != 0U) ? 1U : 2U;
     taskEXIT_CRITICAL();
+    SW6306_TaskRequestService();
 }
 
 void SW6306_AlgoRequestA1PortEvent(uint8_t insert)
@@ -932,6 +934,7 @@ void SW6306_AlgoRequestA1PortEvent(uint8_t insert)
     taskENTER_CRITICAL();
     s_a1_port_request = (insert != 0U) ? 1U : 2U;
     taskEXIT_CRITICAL();
+    SW6306_TaskRequestService();
 }
 
 void SW6306_AlgoRequestC1Insert(void)
@@ -954,6 +957,7 @@ void SW6306_AlgoRequestSpecialToggle(void)
     taskENTER_CRITICAL();
     s_special_toggle_req ^= 1U;
     taskEXIT_CRITICAL();
+    SW6306_TaskRequestService();
 }
 
 void SW6306_AlgoRequestRecordFactoryCapacity(void)

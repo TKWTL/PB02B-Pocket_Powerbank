@@ -1,3 +1,5 @@
+#include "framework/watchdog.h"
+#include "framework/app_time.h"
 #include "applications.h"
 
 /* ========== 按键活动检测（修复 Release 卡住休眠计时器的问题） ==========
@@ -53,21 +55,21 @@ static void wled_service_10ms(void)
     if (pwm_out != 0U) pm_api_refresh_idle();
 }
 
-void button_task_func(void *pvParameters)
+void button_task(void *pvParameters)
 {
     (void)pvParameters;
-    uint8_t wled_ticks = 0U;
+    TickType_t protection = xTaskGetTickCount() + pdMS_TO_TICKS(500);
     TickType_t last_tick = xTaskGetTickCount();
     WLED_Init();
     WLED_AlgoInit();
     Key_Init();
     for (;;) {
+        Watchdog_StartService(WD_BUTTON);
         Key_DebounceService_10ms();
         Key_Scand();
 
         if (!pm_api_sleep_gate_get()) {
-            if (++wled_ticks >= 50U) {
-                wled_ticks = 0U;
+            if (app_due(&protection, pdMS_TO_TICKS(500))) {
                 WLED_AlgoUpdate500ms();
             }
             wled_service_10ms();
@@ -81,6 +83,7 @@ void button_task_func(void *pvParameters)
         /* Discard missed periods after sleep; never replay old PWM edges. */
         if (xTaskGetTickCount() - last_tick >= pdMS_TO_TICKS(10))
             last_tick = xTaskGetTickCount();
+        Watchdog_Report(WD_BUTTON);
         vTaskDelayUntil(&last_tick, pdMS_TO_TICKS(10));
     }
 }

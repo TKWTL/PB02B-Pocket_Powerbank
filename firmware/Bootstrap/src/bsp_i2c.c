@@ -1,5 +1,5 @@
 #include "bsp_i2c.h"
-#include "bsp_usart.h"   /* 事务失败打点：USART_SendByte('!') */
+#include "wk_system.h"
 
 /* Workbench can omit wk_i2c_app_init() when I2C Application is unchecked.
  * Bind the I2C1 handle at startup, independently of generated main.c. */
@@ -10,7 +10,7 @@ void wk_i2c_app_init(void)
     hi2c1.i2cx = I2C1;
 }
 
-TaskHandle_t i2c_wait_task = NULL;   // 当前等待I2C完成的任务句柄
+TaskHandle_t volatile i2c_wait_task = NULL;   // 当前等待I2C完成的任务句柄
 
 /* I2C 故障现场（sticky）：在错误中断入口抓取，早于官方 i2c_err_irq_handler()
  * 清标志，因此调试器 Watch 中能看到“最初的错误现场”。复位后自动清零。 */
@@ -43,38 +43,132 @@ volatile uint16_t i2c_last_psize;
 volatile uint8_t  i2c_last_mode;
 volatile uint32_t i2c_last_error;
 
-/* I2C 总线故障恢复：复位 I2C1 外设并重新初始化。
- * 背景：从机拉死总线 / 上次传输异常未复位时 BUSYF 持续为 1，后续所有传输
- * 在启动阶段（i2c_wait_flag 轮询 BUSYF/TDIS/TDC）即超时返回错误，此时中断
- * 从未使能、不会有完成通知；若调用方永久等通知会持锁卡死整机（曾实测：
- * 全任务阻塞只剩空闲任务）。复位清 BUSYF 与错误标志，总线自动恢复；
- * NVIC 中断使能不受外设复位影响，无需重新使能。 */
-static void i2c_bus_recover(uint32_t reason, uint32_t detail)
+static volatile bsp_i2c_state_t bus_state;
+static uint32_t transaction_start, retry_tick;
+static bsp_i2c_state_t before_suspend;
+
+/* PM owns the bus after the worker barrier; preserve fault isolation across sleep. */
+void I2C_Suspend(void)
 {
-    i2c_recover_count++;
-    i2c_recover_reason = (reason << 16) | (detail & 0xFFFFU);
-    /* 先关 I2C 事件/错误中断，避免复位过程中 ISR 访问半复位状态 */
-    i2c_interrupt_enable(I2C1, I2C_ERR_INT | I2C_TDC_INT | I2C_STOP_INT | I2C_ACKFIAL_INT | I2C_TD_INT | I2C_RD_INT, FALSE);
-    i2c_enable(I2C1, FALSE);
-    i2c_reset(I2C1);                      /* 外设复位：清 BUSYF/错误标志 */
-    NVIC_ClearPendingIRQ(I2C1_EVT_IRQn);
-    NVIC_ClearPendingIRQ(I2C1_ERR_IRQn);
-    if (hi2c1.error_code != I2C_OK) {
-        i2c_fault_code = (uint32_t)hi2c1.error_code;   /* 保留错误码（TDC/TCRLD/INTERRUPT/ACKFAIL…）供 Watch 判读 */
-    }
-    hi2c1.status = 0;                 /* 清 handle 残留传输状态（0=I2C_START） */
-    hi2c1.error_code = I2C_OK;
-    wk_i2c1_init();                       /* 重新初始化 GPIO/时钟/寄存器 */
+    before_suspend = bus_state;
+    bus_state = BSP_I2C_SUSPENDED;
 }
 
-/* ==================== 事务监督器 ====================
- * 语义约定（关键）：中断通知只表示"本次等待条件已结束"——正常完成与错误中断都会唤醒，
- * 所以【收到通知 ≠ 成功】。成功必须由 status==I2C_END 且 error_code==I2C_OK 双确认
- * （该库在 ACKFAIL/TDC/TCRLD 等错误后也会把 status 置为 I2C_END）。
- * 失败处理：整笔重试，而不是从断点续传——恢复总线后重新调用库的 *_int() 接口，
- * 由它重新装填 addr/reg/pbuff/pcount/error_code，从第 0 字节重新开始。
- * 每次整笔失败输出一个 '!'，便于串口定位（成功路径零输出）。 */
-#define BSP_I2C_ATTEMPTS   3U   /* 1 次初始 + 2 次重试（失败后重试 2 次） */
+void I2C_Resume(void)
+{
+    bus_state = before_suspend;
+}
+#define TX_INTERRUPTS (I2C_ERR_INT | I2C_TDC_INT | I2C_STOP_INT | I2C_ACKFIAL_INT | I2C_TD_INT | I2C_RD_INT)
+
+static TaskHandle_t volatile lock_owner;
+static volatile TickType_t lock_start, lock_max;
+static volatile uint32_t lock_timeouts;
+
+int I2C_Lock(void)
+{
+    if (xSemaphoreTake(mutex_i2c_handle, pdMS_TO_TICKS(500)) != pdTRUE) {
+        taskENTER_CRITICAL();
+        ++lock_timeouts;
+        taskEXIT_CRITICAL();
+        return 0;
+    }
+    taskENTER_CRITICAL();
+    lock_start = xTaskGetTickCount();
+    lock_owner = xTaskGetCurrentTaskHandle();
+    taskEXIT_CRITICAL();
+    return 1;
+}
+
+void I2C_Unlock(void)
+{
+    taskENTER_CRITICAL();
+    configASSERT(lock_owner == xTaskGetCurrentTaskHandle());
+    TickType_t held = xTaskGetTickCount() - lock_start;
+    if (held > lock_max) lock_max = held;
+    lock_owner = NULL;
+    xSemaphoreGive(mutex_i2c_handle);
+    taskEXIT_CRITICAL();
+}
+
+int I2C_LockOverdue(void)
+{
+    return lock_owner && xTaskGetTickCount() - lock_start > pdMS_TO_TICKS(500);
+}
+
+static int lines_idle(void)
+{
+    return gpio_input_data_bit_read(GPIOB, GPIO_PINS_6) &&
+           gpio_input_data_bit_read(GPIOB, GPIO_PINS_7) && !i2c_flag_get(I2C1, I2C_BUSYF_FLAG);
+}
+
+static void half_period(void)
+{
+    /* At least 5 us at the 150 MHz run clock. Always bounded. */
+    for (unsigned i = 0; i < 750U; ++i) __NOP();
+}
+
+static void recover_bus(void)
+{
+    gpio_init_type pins;
+    bus_state = BSP_I2C_RECOVERING;
+    ++i2c_recover_count;
+    NVIC_DisableIRQ(I2C1_EVT_IRQn);
+    NVIC_DisableIRQ(I2C1_ERR_IRQn);
+    i2c_enable(I2C1, FALSE);
+    gpio_bits_set(GPIOB, GPIO_PINS_6 | GPIO_PINS_7);
+    gpio_default_para_init(&pins);
+    pins.gpio_pins = GPIO_PINS_6 | GPIO_PINS_7;
+    pins.gpio_mode = GPIO_MODE_OUTPUT;
+    pins.gpio_out_type = GPIO_OUTPUT_OPEN_DRAIN;
+    gpio_init(GPIOB, &pins);
+    half_period();
+    for (unsigned i = 0; i < 9 && gpio_input_data_bit_read(GPIOB, GPIO_PINS_6)
+                               && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7); ++i) {
+        gpio_bits_reset(GPIOB, GPIO_PINS_6);
+        half_period();
+        gpio_bits_set(GPIOB, GPIO_PINS_6);
+        half_period();
+    }
+    if (gpio_input_data_bit_read(GPIOB, GPIO_PINS_6) && gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
+        gpio_bits_reset(GPIOB, GPIO_PINS_6);
+        gpio_bits_reset(GPIOB, GPIO_PINS_7);
+        half_period();
+        gpio_bits_set(GPIOB, GPIO_PINS_6);
+        half_period();
+        gpio_bits_set(GPIOB, GPIO_PINS_7);
+        half_period();
+    }
+    hi2c1.status = 0;
+    hi2c1.error_code = I2C_OK;
+    i2c_reset(I2C1);
+    wk_i2c1_init();
+    NVIC_ClearPendingIRQ(I2C1_EVT_IRQn);
+    NVIC_ClearPendingIRQ(I2C1_ERR_IRQn);
+    NVIC_EnableIRQ(I2C1_EVT_IRQn);
+    NVIC_EnableIRQ(I2C1_ERR_IRQn);
+    bus_state = lines_idle() ? BSP_I2C_IDLE : BSP_I2C_POISONED;
+    retry_tick = wk_timebase_get() + 1000U;
+}
+
+bsp_i2c_state_t I2C_GetBusState(void) { return bus_state; }
+
+void I2C_WatchdogService(void)
+{
+    static uint32_t last_idle;
+    if (!mutex_i2c_handle || xSemaphoreTake(mutex_i2c_handle, 0) != pdTRUE) {
+        last_idle = wk_timebase_get();
+        return;
+    }
+    uint32_t now = wk_timebase_get();
+    if (bus_state == BSP_I2C_POISONED) {
+        if ((int32_t)(now - retry_tick) >= 0) recover_bus();
+    } else if (lines_idle()) last_idle = now;
+    else if (now - last_idle >= 50U) {
+        recover_bus();
+        last_idle = now;
+    }
+    xSemaphoreGive(mutex_i2c_handle);
+}
 
 #define BSP_I2C_OP_MEM_RD  0U
 #define BSP_I2C_OP_MEM_WR  1U
@@ -84,55 +178,58 @@ static void i2c_bus_recover(uint32_t reason, uint32_t detail)
 static i2c_status_type i2c_exec(uint8_t kind, uint8_t addr, uint8_t reg,
                                 uint8_t *p_buf, uint16_t len)
 {
-    i2c_status_type last = I2C_OK;   /* 最近一次失败码：必须在 recover 之前捕获——
-                                      * i2c_bus_recover() 会把 error_code 清成 I2C_OK，
-                                      * 若在末尾再读它就会把"失败"当成功返回。 */
-    uint8_t attempt;
-    for (attempt = 0U; attempt < BSP_I2C_ATTEMPTS; attempt++) {
-        i2c_status_type rc;
-
-        i2c_wait_task = xTaskGetCurrentTaskHandle();
-        (void)ulTaskNotifyTake(pdTRUE, 0);          /* 清上一笔残留通知 */
-
-        switch (kind) {
-        case BSP_I2C_OP_MEM_RD:
-            rc = i2c_memory_read_int(&hi2c1, I2C_MEM_ADDR_WIDIH_8, addr, reg, p_buf, len, BSP_I2C_START_WAIT_CNT);
-            break;
-        case BSP_I2C_OP_MEM_WR:
-            rc = i2c_memory_write_int(&hi2c1, I2C_MEM_ADDR_WIDIH_8, addr, reg, p_buf, len, BSP_I2C_START_WAIT_CNT);
-            break;
-        case BSP_I2C_OP_RD:
-            rc = i2c_master_receive_int(&hi2c1, addr, p_buf, len, BSP_I2C_START_WAIT_CNT);
-            break;
-        default:
-            rc = i2c_master_transmit_int(&hi2c1, addr, p_buf, len, BSP_I2C_START_WAIT_CNT);
-            break;
-        }
-
-        if (rc != I2C_OK) {
-            last = rc;
-            USART_SendByte('!');
-            i2c_bus_recover(BSP_I2C_RC_START_FAIL, (uint32_t)rc);
-            continue;
-        }
-        /* 等通知超时：总线卡死（中断未使能则永不来通知） */
-        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BSP_I2C_SESSION_TIMEOUT_MS)) == 0) {
-            last = I2C_ERR_TIMEOUT;
-            USART_SendByte('!');
-            i2c_bus_recover(BSP_I2C_RC_NOTIFY_TIMEOUT, 0);
-            continue;
-        }
-        /* 通知到达但事务状态异常（错误中断也会唤醒，必须查 error_code） */
-        if (hi2c1.status == BSP_I2C_STATUS_END && hi2c1.error_code == I2C_OK) {
-            i2c_wait_task = NULL;
-            return I2C_OK;
-        }
-        last = (hi2c1.error_code != I2C_OK) ? hi2c1.error_code : I2C_ERR_INTERRUPT;
-        USART_SendByte('!');
-        i2c_bus_recover(BSP_I2C_RC_TRANS_ERROR, (uint32_t)hi2c1.error_code);
+    if (bus_state != BSP_I2C_IDLE) return I2C_ERR_INTERRUPT;
+    bus_state = BSP_I2C_BUSY;
+    transaction_start = wk_timebase_get();
+    (void)ulTaskNotifyTake(pdTRUE, 0);
+    i2c_wait_task = xTaskGetCurrentTaskHandle();
+    i2c_status_type rc;
+    switch (kind) {
+    case BSP_I2C_OP_MEM_RD:
+        rc = i2c_memory_read_int(&hi2c1, I2C_MEM_ADDR_WIDIH_8, addr, reg, p_buf, len, BSP_I2C_START_WAIT_CNT);
+        break;
+    case BSP_I2C_OP_MEM_WR:
+        rc = i2c_memory_write_int(&hi2c1, I2C_MEM_ADDR_WIDIH_8, addr, reg, p_buf, len, BSP_I2C_START_WAIT_CNT);
+        break;
+    case BSP_I2C_OP_RD:
+        rc = i2c_master_receive_int(&hi2c1, addr, p_buf, len, BSP_I2C_START_WAIT_CNT);
+        break;
+    default:
+        rc = i2c_master_transmit_int(&hi2c1, addr, p_buf, len, BSP_I2C_START_WAIT_CNT);
+        break;
     }
+
+    if (rc == I2C_OK) {
+        uint32_t elapsed = wk_timebase_get() - transaction_start;
+        if (elapsed < BSP_I2C_SESSION_TIMEOUT_MS)
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BSP_I2C_SESSION_TIMEOUT_MS - elapsed));
+    }
+    taskENTER_CRITICAL();
+    i2c_interrupt_enable(I2C1, TX_INTERRUPTS, FALSE);
     i2c_wait_task = NULL;
-    return last;                  /* 两次都失败：返回最后一次库错误码（HAL 风格） */
+    if (rc == I2C_OK)
+        rc = hi2c1.error_code != I2C_OK ? hi2c1.error_code :
+             (hi2c1.status == BSP_I2C_STATUS_END ? I2C_OK : I2C_ERR_TIMEOUT);
+    taskEXIT_CRITICAL();
+    if (rc != I2C_OK) {
+        if (hi2c1.error_code != I2C_OK) rc = hi2c1.error_code;
+        i2c_fault_code = rc;
+        bus_state = BSP_I2C_ABORTING;
+        if (!lines_idle()) {
+            i2c_stop_generate(I2C1);
+            uint32_t start = wk_timebase_get();
+            while (!lines_idle() && wk_timebase_get() - start < 10U)
+                vTaskDelay(1);
+        }
+        i2c_flag_clear(I2C1, I2C_STOPF_FLAG | I2C_ACKFAIL_FLAG);
+        if (!lines_idle()) {
+            i2c_recover_reason = rc;
+            recover_bus();
+            return rc;
+        }
+    }
+    bus_state = BSP_I2C_IDLE;
+    return rc;
 }
 
 /* 发送函数：整笔事务最多尝试 BSP_I2C_ATTEMPTS 次，失败返回非 I2C_OK */
@@ -158,11 +255,10 @@ i2c_status_type I2C_RegRead(uint8_t addr, uint8_t reg, uint8_t* p_buf, uint16_t 
 
 //确认地址存在函数
 uint8_t I2C_IsReady(uint8_t addr){
-    uint8_t ready, i2cbuf;
-    xSemaphoreTake(mutex_i2c_handle, portMAX_DELAY);
-    if(i2c_master_transmit(&hi2c1, addr, &i2cbuf, 1, 0x249F0) == I2C_OK) ready = 1;
-    else ready = 0;
-    xSemaphoreGive(mutex_i2c_handle);
+    uint8_t probe = 0;
+    if (!I2C_Lock()) return 0;
+    uint8_t ready = I2C_Transmit(addr, &probe, 1U) == I2C_OK;
+    I2C_Unlock();
     return ready;
 }
 
@@ -229,7 +325,7 @@ static i2c_status_type i2c_wait_flag(i2c_handle_type* hi2c, uint32_t flag, uint3
     while(i2c_flag_get(hi2c->i2cx, flag) != RESET)
     {
       /* check timeout */
-      if((timeout--) == 0)
+      if((timeout--) == 0 || (bus_state == BSP_I2C_BUSY && wk_timebase_get() - transaction_start >= BSP_I2C_SESSION_TIMEOUT_MS))
       {
         hi2c->error_code = I2C_ERR_TIMEOUT;
 
@@ -272,7 +368,7 @@ static i2c_status_type i2c_wait_flag(i2c_handle_type* hi2c, uint32_t flag, uint3
       }
 
       /* check timeout */
-      if((timeout--) == 0)
+      if((timeout--) == 0 || (bus_state == BSP_I2C_BUSY && wk_timebase_get() - transaction_start >= BSP_I2C_SESSION_TIMEOUT_MS))
       {
         hi2c->error_code = I2C_ERR_TIMEOUT;
 

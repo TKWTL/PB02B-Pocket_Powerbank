@@ -73,9 +73,9 @@ extern "C" {
     #define SC7A20_SPAWN_ARGS(func,...)\
                                 func(__VA_ARGS__)
     #define SC7A20_FUNC_BEGIN   {}
-    #define SC7A20_FUNC_END     {}
-    #define SC7A20_MUTEX_TAKE   xSemaphoreTake(mutex_i2c_handle, portMAX_DELAY)
-    #define SC7A20_MUTEX_GIVE   xSemaphoreGive(mutex_i2c_handle)
+    #define SC7A20_FUNC_END     return
+    #define SC7A20_MUTEX_TAKE   do { if (!I2C_Lock()) return; } while (0)
+    #define SC7A20_MUTEX_GIVE   I2C_Unlock()
 #endif    
 
 /******************************对外数据类型*************************************/

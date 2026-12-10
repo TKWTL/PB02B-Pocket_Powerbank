@@ -2830,6 +2830,21 @@
                             <FileType>1</FileType>
                             <FilePath>..\..\Applications\load_task.c</FilePath>
                         </File>
+                        <File>
+                            <FileName>sensor_task.c</FileName>
+                            <FileType>1</FileType>
+                            <FilePath>..\..\Applications\sensor_task.c</FilePath>
+                        </File>
+                        <File>
+                            <FileName>watchdog_task.c</FileName>
+                            <FileType>1</FileType>
+                            <FilePath>..\..\Applications\watchdog_task.c</FilePath>
+                        </File>
+                        <File>
+                            <FileName>watchdog.c</FileName>
+                            <FileType>1</FileType>
+                            <FilePath>..\..\Applications\framework\watchdog.c</FilePath>
+                        </File>
                     </Files>
                 </Group>
                 <Group>

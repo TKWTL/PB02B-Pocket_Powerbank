@@ -1,3 +1,4 @@
+#include "framework/watchdog.h"
 #include "pm_controller.h"
 
 #include "pm_device.h"
@@ -13,6 +14,8 @@
 static uint8_t pm_quiesce_bus(void)
 {
     uint16_t waited = 0U;
+    Watchdog_PM_Transition();
+    pm_drain_nvm();
     pm_api_sleep_gate_set(1U);
     vTaskDelay(pdMS_TO_TICKS(20)); /* Let workers observe the gate. */
     while (!pm_api_bus_locks_idle() && waited < 1000U) {

@@ -1,6 +1,16 @@
+#include "framework/watchdog.h"
 #include "applications.h"
 #include "freertos_app.h"
+#include "framework/app_time.h"
 
+
+static StaticSemaphore_t command_storage;
+static SemaphoreHandle_t command_event;
+
+void SW6306_TaskRequestService(void)
+{
+    if (command_event) xSemaphoreGive(command_event);
+}
 
 static void sw6306_update_sleep_block(void)
 {
@@ -27,35 +37,31 @@ static void sw6306_update_sleep_block(void)
     }
 }
 
-/* 睡眠门控检查：置位则让出（停止 I2C 读写），返回 1=被门控 */
-static uint8_t sw6306_gate_check(void)
-{
-    if (pm_api_sleep_gate_get() != 0) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        return 1;
-    }
-    return 0;
-}
-
-void SW6306_task_func(void *pvParameters)
+void sw6306_task(void *pvParameters)
 {
     (void)pvParameters;
     uint8_t dbg_idx = 0U;
-    uint8_t service_div = 0U;
+    TickType_t sample = xTaskGetTickCount(), retry = sample, status = sample;
 
     /* 算法层持有Load相位、容量1s分频和业务状态；任务只提供100ms调度节拍。 */
+    command_event = xSemaphoreCreateBinaryStatic(&command_storage);
     SW6306_AlgoInit();
 
     while (1) {
-        if (sw6306_gate_check()) continue;
-        vTaskDelay(pdMS_TO_TICKS(SW6306_ALGO_LOAD_STEP_MS));
-        if (sw6306_gate_check()) continue;
-
-        SW6306_AlgoLoadStep();
-        SW6306_AlgoService100ms();
+        Watchdog_Report(WD_SW);
+        (void)xSemaphoreTake(command_event, pdMS_TO_TICKS(10));
+        Watchdog_StartService(WD_SW);
+        if (pm_worker_gated(PM_SW)) {
+            sample = retry = status = xTaskGetTickCount();
+            continue;
+        }
+        uint32_t gen = pm_refresh_pending(PM_SW);
+        if (SW6306_IsInitialized() && app_due(&sample, pdMS_TO_TICKS(100))) {
+            SW6306_AlgoLoadStep();
+            SW6306_AlgoService100ms();
+        }
         SW6306_AlgoProcessCommands();
-
-        if (SW6306_IsInitialized() == 0U) {
+        if (!SW6306_IsInitialized() && app_due(&retry, pdMS_TO_TICKS(1000))) {
             USART_Printf("[SW6306] Re-Inited.\n");
             SW6306_AlgoInvalidateDischargeSession();
             SW6306_ForceOff();
@@ -74,10 +80,16 @@ void SW6306_task_func(void *pvParameters)
             }
         }
 
-        /* 保持原先约500ms的睡眠判定/调试输出节拍。 */
-        if (++service_div < 5U) continue;
-        service_div = 0U;
-
+        if (gen) {
+            if (!pm_api_wake_data_ready()) vTaskDelay(pdMS_TO_TICKS(100));
+            uint32_t seq = SW6306_StatusReadSequence();
+            uint32_t ports = SW6306_PortReadSequence();
+            if (SW6306_IsInitialized()) SW6306_AlgoLoadAll();
+            pm_refresh_done(PM_SW, gen, SW6306_StatusReadSequence() != seq &&
+                            SW6306_PortReadSequence() != ports && SW6306_IsInitialized() &&
+                            SW6306_CapacityLoadOK());
+        }
+        if (!app_due(&status, pdMS_TO_TICKS(500))) continue;
         sw6306_update_sleep_block();
 
         if (dbg_idx == 0U) {

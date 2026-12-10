@@ -24,6 +24,14 @@ typedef struct {
     __IO i2c_status_type error_code;
 } i2c_handle_type;
 
+typedef enum { BSP_I2C_IDLE, BSP_I2C_BUSY, BSP_I2C_ABORTING, BSP_I2C_RECOVERING, BSP_I2C_POISONED, BSP_I2C_SUSPENDED } bsp_i2c_state_t;
+void I2C_Suspend(void);
+void I2C_Resume(void);
+int I2C_Lock(void);
+void I2C_Unlock(void);
+int I2C_LockOverdue(void);
+void I2C_WatchdogService(void);
+bsp_i2c_state_t I2C_GetBusState(void);
 extern i2c_handle_type hi2c1;
 void wk_i2c_app_init(void); /* Optional legacy hook; hi2c1 is statically bound */
 i2c_status_type i2c_master_transmit(i2c_handle_type *, uint16_t, uint8_t *, uint16_t, uint32_t);
@@ -47,7 +55,7 @@ void i2c_err_irq_handler(i2c_handle_type *);
 /* hi2c.status END = 1; status reset to START = 0 */
 #define BSP_I2C_STATUS_END   1U
     
-extern TaskHandle_t i2c_wait_task;
+extern TaskHandle_t volatile i2c_wait_task;
 
 /* I2C 故障现场（sticky）：在错误中断入口抓取，早于 BSP i2c_err_irq_handler()
  * 清标志，因此能在调试器 Watch 中看到“最初的错误现场”。复位后自动清零。

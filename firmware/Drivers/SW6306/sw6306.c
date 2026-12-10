@@ -330,7 +330,7 @@ uint8_t SW6306_C1PortIdle(void)
 {
     uint8_t sys, typec, port;
     if (!SW6306_IsInitialized()) return 0U;
-    SW6306_MUTEX_TAKE;
+    if (!I2C_Lock()) return 0U;
     SW6306_RegsetSwitch(SW6306_STRG_SYS_STAT);
     if (!sw6306_read_reg(SW6306_STRG_SYS_STAT, &sys, 1) ||
         !sw6306_read_reg(SW6306_STRG_TYPEC, &typec, 1) ||
@@ -354,7 +354,7 @@ uint8_t SW6306_TransportPortsIdle(void)
 {
     uint8_t sys, typec, port;
     if (!SW6306_IsInitialized()) return 0U;
-    SW6306_MUTEX_TAKE;
+    if (!I2C_Lock()) return 0U;
     SW6306_RegsetSwitch(SW6306_STRG_SYS_STAT);
     if (!sw6306_read_reg(SW6306_STRG_SYS_STAT, &sys, 1) ||
         !sw6306_read_reg(SW6306_STRG_TYPEC, &typec, 1) ||
@@ -778,10 +778,10 @@ failed:
 uint8_t SW6306_WakeAndUnlock(void)
 {
     uint8_t ok;
-    xSemaphoreTake(mutex_i2c_handle, portMAX_DELAY);
+    if (!I2C_Lock()) return 0U;
     ok = sw6306_wake_unlock_locked();
     if (!ok) SW6306_Status.initialized = 0U;
-    xSemaphoreGive(mutex_i2c_handle);
+    I2C_Unlock();
     return ok;
 }
 #endif

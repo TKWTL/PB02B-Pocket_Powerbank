@@ -1,3 +1,4 @@
+#include "framework/watchdog.h"
 /* load_task.c - 慢速外设/系统服务任务（10ms 状态机）
  *
  * 单线程负责 SD3078、SC7A20、NVM 的实际 I2C 提交：
@@ -176,54 +177,23 @@ static void sd3078_try_init(void)
     s_sd3078_status = SD3078_AlgoLoadAll();
 }
 
-/* 一轮完整读取（唤醒预取 / 事件即时刷新）：SD3078 + SC7A20 + SW6306 镜像。
- * 读取顺序：先读 SD3078/SC7A20（唤醒后立即就绪），SW6306 放最后——
- * 其 I2C 操作天然为 SW6306 从 LPSet 唤醒留出就绪时间；唤醒预取时 SW6306 前再
- * 加稳定延迟，避免读到 ADC 未更新的无效值（VBUS/IBAT 等相邻通道 raw 相同）。 */
-static void data_refresh_all(void)
-{
-    sd3078_try_init();
-    if (s_sd3078_status == I2C_OK) {
-        s_sd3078_status = SD3078_AlgoLoadAll();
-        if (s_sd3078_status == I2C_OK) {
-            s_sd3078_status = SD3078_AlgoProcessFast();
-        }
-    }
+#include "framework/app_time.h"
 
-    SC7A20_AlgoLoadSample();
-    if (SC7A20_IsInitialized()) SC7A20_TempLoad();
-
-    if (SW6306_IsInitialized()) {
-        /* SW6306刚从LPSet唤醒时ADC需要稳定时间；任务只负责时序，
-         * 真正的寄存器Load顺序由SW6306 algo持有。 */
-        if (pm_api_wake_data_ready() == 0) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
-        SW6306_AlgoLoadAll();
-    }
-}
-
-/* load_task 任务入口：10ms 状态机（周期 500ms 刷新 + 请求即立即一轮完整读取）
- * 注：曾尝试"INT 刷新提醒驱动"（SD3078 在共用 INT 线上输出 2Hz，由 EXTI 通知本任务），
- * 因长期占用共用 INT 线已回滚，恢复为周期轮询 + 事件驱动。 */
 void load_task(void *pvParameters)
 {
     (void)pvParameters;
-    uint32_t period_cnt = 0U;
-    uint8_t sc7_cnt = 0U;
-    uint8_t sd3078_slow_cnt = 0U;
-    uint16_t sc7_temp_ticks = 0U;
-    uint8_t sc7_configured = 0xFFU;
-
-    SC7A20_AlgoInit();
-
+    TickType_t fast = xTaskGetTickCount(), retry = fast, slow = fast + pdMS_TO_TICKS(60000);
     for (;;) {
-        /* 睡眠准备/DeepSleep期间停止发起新的总线事务。 */
-        if (pm_api_sleep_gate_get() != 0) {
+        Watchdog_StartService(WD_LOAD);
+        if (pm_worker_gated(PM_RTC)) {
+            fast = retry = xTaskGetTickCount();
+            slow = fast + pdMS_TO_TICKS(60000);
+            Watchdog_Report(WD_LOAD);
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-
+        uint32_t gen = pm_refresh_pending(PM_RTC);
+        if (s_sd3078_status != I2C_OK && app_due(&retry, pdMS_TO_TICKS(1000))) sd3078_try_init();
         /* 仅Status/System页请求，每秒最多一次；测量完成立刻掉电。 */
         if (s_mcu_adc_active &&
             (s_mcu_adc_last_tick == 0U ||
@@ -258,64 +228,19 @@ void load_task(void *pvParameters)
             if (st != I2C_OK) s_sd3078_status = st;
         }
 
-        /* 只有load_task配置运行ODR，UI不碰I2C；DeepSleep挂起时本段不执行。
-         * PM恢复先按当前水平仪标志恢复50Hz，退出水平仪后这里退回25Hz。 */
-        {
-            uint8_t active = SC7A20_AlgoLevelerActive();
-            uint8_t ticks = active ? 4U : (SC7A20_ALGO_SAMPLE_MS / 10U);
-            if (SC7A20_IsInitialized() && sc7_configured != active) {
-                SC7A20_SetODR(active ? SC7A20_ODR_50HZ : SC7A20_DEFAULT_ODR);
-                sc7_configured = active;
-                sc7_cnt = 0U;
-            }
-            if (++sc7_cnt >= ticks) {
-                sc7_cnt = 0U;
-                SC7A20_AlgoLoadSample();
-                /* Temp继续0.5Hz，避免水平仪模式额外高频读温度。 */
-                sc7_temp_ticks += ticks;
-                if (sc7_temp_ticks >= 200U) {
-                    sc7_temp_ticks = 0U;
-                    if (SC7A20_IsInitialized()) SC7A20_TempLoad();
-                }
-            }
+        if (gen) {
+            if (s_sd3078_status == I2C_OK) s_sd3078_status = SD3078_AlgoLoadAll();
+            pm_refresh_done(PM_RTC, gen, s_sd3078_status == I2C_OK);
         }
-
-        if (pm_api_data_refresh_pending() != 0) {
-            data_refresh_all();
-            pm_api_data_refresh_done();
-        } else if (++period_cnt >= 50U) {  /* 50×10ms = 500ms */
-            period_cnt = 0U;
-
-            sd3078_try_init();
-
-            if (!SC7A20_IsInitialized()) {
-                SC7A20_Init();       /* 初始化默认25Hz；下一轮按水平仪需求切50Hz */
-                sc7_configured = 0xFFU;
-                SC7A20_AlgoInit();
-                exint_flag_clear(EXINT_LINE_8);
-                NVIC_ClearPendingIRQ(EXINT9_5_IRQn);
-            }
-
-            if (s_sd3078_status == I2C_OK) {
-                /* Time保持500ms；Temp/VBAT由Slow入口降到60s。 */
-                s_sd3078_status = SD3078_AlgoLoadFast();
-
-                /* NVM setter只置dirty；500ms合并窗口避免菜单连续步进造成密集SRAM写。 */
-                if (s_sd3078_status == I2C_OK && s_nvm_ready && nvm_is_dirty()) {
-                    s_sd3078_status = nvm_process();
-                }
-                if (s_sd3078_status == I2C_OK && s_nvm_ready) {
-                    action_reset_process();
-                }
-
-                if (s_sd3078_status == I2C_OK && ++sd3078_slow_cnt >= 120U) {
-                    sd3078_slow_cnt = 0U;
-                    s_sd3078_status = SD3078_AlgoLoadSlow();
-                }
-            }
-
+        if (app_due(&fast, pdMS_TO_TICKS(500))) {
+            if (s_sd3078_status == I2C_OK) s_sd3078_status = SD3078_AlgoLoadFast();
+            if (s_sd3078_status == I2C_OK && s_nvm_ready && nvm_is_dirty())
+                s_sd3078_status = nvm_process();
+            if (s_nvm_ready) action_reset_process();
         }
-
+        if (app_due(&slow, pdMS_TO_TICKS(60000)) && s_sd3078_status == I2C_OK)
+            s_sd3078_status = SD3078_AlgoLoadSlow();
+        Watchdog_Report(WD_LOAD);
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }

@@ -1,3 +1,4 @@
+#include "framework/watchdog.h"
 #include "applications.h"
 
 #include "lvgl.h"
@@ -416,7 +417,7 @@ static void ui_scan_tick_cb(lv_timer_t *t)
     (void)t;
 }
 
-void ui_task_func(void *pvParameters)
+void ui_task(void *pvParameters)
 {
     (void)pvParameters;
     lv_init();
@@ -446,7 +447,7 @@ void ui_task_func(void *pvParameters)
          * 5ms 粒度：原来 100ms 一次会让"解除阻塞→开背光"平均多等 50ms、最坏 100ms，
          * 把 LCD 自己的时序完全掩盖掉。数据新鲜度不再参与阻塞（见 pm_api_ui_should_block）。 */
         uint8_t woke = 0;
-        while (pm_api_ui_should_block()) {
+        while (pm_worker_gated(PM_UI) || pm_api_ui_should_block()) {
             vTaskDelay(pdMS_TO_TICKS(5));
             woke = 1;
         }
@@ -485,6 +486,7 @@ void ui_task_func(void *pvParameters)
             pm_api_lcd_blank_set(0U);
         }
 
+        Watchdog_StartService(WD_UI);
         ui_loop();
         ui_fault_notice_tick();
         ui_auto_rotate();
@@ -495,6 +497,7 @@ void ui_task_func(void *pvParameters)
         }
         /* 按键防双读已改由 ui_scan_action 消费 Rising 边沿（KEY_ClearEdge），
          * 此处无需人为延长循环间隔（会错过 Rising 导致吞键）。 */
+        Watchdog_Report(WD_UI);
         vTaskDelay(pdMS_TO_TICKS(t));
     }
 }

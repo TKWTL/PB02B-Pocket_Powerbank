@@ -56,10 +56,14 @@ static void usart_start_tx_dma(void)
 /* 向环形缓冲区写入一个字节 */
 static void usart_tx_write(uint8_t data)
 {
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
     uint16_t next = (tx_tail + 1) & (BSP_USART_TX_BUF_SIZE - 1);
 
-    /* 缓冲区满则阻塞等待 */
-    while (next == (uint16_t)tx_head);
+    if (next == (uint16_t)tx_head) {
+        __set_PRIMASK(mask);
+        return;
+    }
 
     tx_buf[tx_tail] = data;
     tx_tail = next;
@@ -68,6 +72,7 @@ static void usart_tx_write(uint8_t data)
     if (s_init_done == 0 || DUART_DMATX_CH->ctrl_bit.chen == FALSE) {
         usart_start_tx_dma();
     }
+    __set_PRIMASK(mask);
 }
 
 void USART_SendByte(uint8_t data)

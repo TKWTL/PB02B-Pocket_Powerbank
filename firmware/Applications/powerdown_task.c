@@ -1,3 +1,4 @@
+#include "framework/watchdog.h"
 #include "applications.h"
 
 #include "framework/pm_controller.h"
@@ -15,7 +16,8 @@ static uint32_t s_sleep_rtc_stamp;
 static uint8_t s_sleep_rtc_valid;
 
 /* 数据刷新请求（EXINT 置位，load_task 消费）与唤醒数据就绪门闩 */
-static volatile uint8_t s_data_refresh_req;
+static volatile uint8_t s_data_refresh_req, s_refresh_failed, s_quiet;
+static volatile uint32_t s_generation;
 static volatile uint8_t s_wake_data_ready = 1;   /* 默认就绪（RUN 态无需预取） */
 
 /* 睡眠总线门控：1=睡眠准备/深睡中，load 类任务停止发起总线读写 */
@@ -122,7 +124,12 @@ uint8_t pm_api_get_block_mask(void)
 
 void pm_api_request_data_refresh(void)
 {
-    s_data_refresh_req = 1;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (++s_generation == 0U) ++s_generation;
+    s_refresh_failed = 0;
+    s_data_refresh_req = PM_ALL;
+    __set_PRIMASK(mask);
 }
 
 /* LCD 显示输出门闩：睡前置 1（面板已 DISPOFF），ui_task 首帧写完后发 DISPON 再清 0 */
@@ -138,20 +145,42 @@ uint8_t pm_api_lcd_blank_get(void)
     return s_lcd_blank;
 }
 
-uint8_t pm_api_data_refresh_pending(void)
+uint32_t pm_refresh_pending(uint8_t device)
 {
-    return s_data_refresh_req;
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    uint32_t generation = (s_data_refresh_req & device) ? s_generation : 0U;
+    __set_PRIMASK(mask);
+    return generation;
 }
 
-void pm_api_data_refresh_done(void)
+void pm_refresh_done(uint8_t device, uint32_t generation, uint8_t ok)
 {
-    s_data_refresh_req = 0;
-    s_wake_data_ready = 1;   /* 数据就绪（唤醒使能）：UI 可解除阻塞亮屏 */
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    if (generation == s_generation && (device & s_data_refresh_req)) {
+        if (!ok) s_refresh_failed |= device;
+        s_data_refresh_req &= ~device;
+        if (!s_data_refresh_req) s_wake_data_ready = 1U;
+    }
+    __set_PRIMASK(mask);
+}
+
+uint8_t pm_refresh_failed(void) { return s_refresh_failed; }
+
+int pm_worker_gated(uint8_t device)
+{
+    taskENTER_CRITICAL();
+    int gated = s_pm_sleep_gate;
+    if (gated) s_quiet |= device;
+    taskEXIT_CRITICAL();
+    return gated;
 }
 
 void pm_api_mark_wake_data_stale(void)
 {
     s_wake_data_ready = 0;
+    pm_api_request_data_refresh();
 }
 
 uint8_t pm_api_wake_data_ready(void)
@@ -161,7 +190,10 @@ uint8_t pm_api_wake_data_ready(void)
 
 void pm_api_sleep_gate_set(uint8_t on)
 {
+    taskENTER_CRITICAL();
+    if (!s_pm_sleep_gate || !on) s_quiet = 0;
     s_pm_sleep_gate = on;
+    taskEXIT_CRITICAL();
 }
 
 uint8_t pm_api_sleep_gate_get(void)
@@ -202,6 +234,7 @@ static uint8_t pm_rtc_stamp_seconds(uint32_t *stamp)
 uint8_t pm_api_bus_locks_idle(void)
 {
     /* load_task的ADC并不占用I2C/SPI互斥锁，也必须先完成再关时钟。 */
+    if (s_pm_sleep_gate && s_quiet != (PM_ALL | PM_UI)) return 0U;
     if (mcu_adc_is_busy()) return 0U;
     if (mutex_i2c_handle != NULL && xSemaphoreTake(mutex_i2c_handle, 0) != pdTRUE) {
         return 0;   /* I2C 忙：有任务正在读写 */
@@ -218,21 +251,15 @@ uint8_t pm_api_bus_locks_idle(void)
     return 1;
 }
 
+void pm_drain_nvm(void)
+{
+    TickType_t start = xTaskGetTickCount();
+    while (nvm_is_dirty() && xTaskGetTickCount() - start < pdMS_TO_TICKS(600))
+        vTaskDelay(pdMS_TO_TICKS(10));
+}
+
 static void pm_enter_deep_sleep(void)
 {
-    /* ── 休眠前排空 ── */
-
-    /* 先给 load_task 一个最多600ms的窗口把 NVM dirty 合并落盘。
-     * powerdown_task 自己不写 SD3078，仍保持“NVM I2C 只有 load_task 执行”的单写者规则。
-     * 若 RTC/I2C 故障导致一直 dirty，超时后仍继续休眠，避免电源状态机被永久卡住。 */
-    {
-        uint16_t wait = 0U;
-        while (nvm_is_dirty() != 0U && wait < 600U) {
-            vTaskDelay(pdMS_TO_TICKS(10));
-            wait += 10U;
-        }
-    }
-
     /* 用SD3078记录实际休眠起点；唤醒后用同一RTC算DeepSleep经过时长。
      * RTC无效时保持0，不触发“唤醒回主页”。 */
     s_last_sleep_seconds = 0U;
@@ -266,22 +293,10 @@ static void pm_enter_deep_sleep(void)
 
 static void pm_enter_standby(void)
 {
-    uint16_t wait = 0U;
-
-    /* 运输模式仍先给NVM最多600ms落盘；Standby唤醒等同复位，SRAM运行时设置会丢失。 */
-    while (nvm_is_dirty() != 0U && wait < 600U) {
-        vTaskDelay(pdMS_TO_TICKS(10));
-        wait += 10U;
-    }
-
-    pm_api_sleep_gate_set(1U);
-    wait = 0U;
-    while (pm_api_bus_locks_idle() == 0U && wait < 1000U) {
-        vTaskDelay(pdMS_TO_TICKS(5));
-        wait += 5U;
-    }
-
+    if (!Watchdog_PM_Begin()) return;
     vTaskSuspendAll();
+    I2C_Suspend();
+    Watchdog_PM_Checkpoint(9);
 
     /* 由AT32 MCU设备配置PB0/PB1/PA0与Standby唤醒脚。 */
     pm_device_enter_standby();
@@ -300,7 +315,7 @@ static void pm_task_init_once(void)
     s_pm_ready = 1;
 }
 
-void powerdown_task_func(void *pvParameters)
+void powerdown_task(void *pvParameters)
 {
     pm_power_state_t state;
     uint8_t sleep_blocked = 0;
@@ -309,6 +324,7 @@ void powerdown_task_func(void *pvParameters)
     pm_task_init_once();
 
     while (1) {
+        Watchdog_StartService(WD_PM);
         if (s_transport_req != 0U) {
             /* 显式运输请求优先于所有常亮/活动条件，不允许负载重新阻止Standby。 */
             s_pm_refresh_req = 0U;
@@ -348,6 +364,7 @@ void powerdown_task_func(void *pvParameters)
 
         state = pm_controller_step(&s_pm_ctrl);
 
+        Watchdog_Report(WD_PM);
         switch (state) {
         case PM_STATE_RUN:
             vTaskDelay(pdMS_TO_TICKS(50));

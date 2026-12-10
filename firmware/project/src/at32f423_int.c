@@ -446,8 +446,9 @@ void I2C1_EVT_IRQHandler(void)
      * 库已关闭本事务中断止血）需立即唤醒任务执行校验+总线恢复，不必等 30ms 超时。 */
     if ((hi2c1.status == BSP_I2C_STATUS_END) || (hi2c1.error_code != I2C_OK)) {
         if (i2c_wait_task != NULL) {
-            vTaskNotifyGiveFromISR(
-                i2c_wait_task,
+            TaskHandle_t owner = i2c_wait_task;
+            i2c_wait_task = NULL;
+            vTaskNotifyGiveFromISR(owner,
                 &xHigherPriorityTaskWoken
             );
         }
@@ -486,8 +487,9 @@ void I2C1_ERR_IRQHandler(void)
         I2C_ERR_INT | I2C_TDC_INT | I2C_STOP_INT | I2C_ACKFIAL_INT | I2C_TD_INT | I2C_RD_INT,
         FALSE);
     if (i2c_wait_task != NULL) {
-        vTaskNotifyGiveFromISR(
-                i2c_wait_task,
+        TaskHandle_t owner = i2c_wait_task;
+        i2c_wait_task = NULL;
+        vTaskNotifyGiveFromISR(owner,
                 &xHigherPriorityTaskWoken
             );
     }

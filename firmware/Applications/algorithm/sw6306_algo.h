@@ -72,6 +72,7 @@ void SW6306_AlgoLoadAll(void);
 
 /* 由容量Load路径在获得fresh Capacity镜像后调用。 */
 void SW6306_AlgoUpdate(void);
+void SW6306_TaskRequestService(void);
 void SW6306_AlgoProcessCommands(void);
 void SW6306_AlgoService100ms(void);
 void SW6306_AlgoInvalidateDischargeSession(void);

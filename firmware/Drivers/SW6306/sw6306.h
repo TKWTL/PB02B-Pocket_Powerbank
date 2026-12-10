@@ -120,9 +120,9 @@ extern C {
                                 func(__VA_ARGS__)
     #define SW6306_FUNC_BEGIN   {}
     #define SW6306_FUNC_END     {}
-    #define SW6306_MUTEX_TAKE   xSemaphoreTake(mutex_i2c_handle, portMAX_DELAY)
-    #define SW6306_MUTEX_TAKE_OR_RETURN do { if (SW6306_MUTEX_TAKE != pdTRUE) return; } while (0)
-    #define SW6306_MUTEX_GIVE   xSemaphoreGive(mutex_i2c_handle)
+    #define SW6306_MUTEX_TAKE   do { if (!I2C_Lock()) return; } while (0)
+    #define SW6306_MUTEX_TAKE_OR_RETURN SW6306_MUTEX_TAKE
+    #define SW6306_MUTEX_GIVE   I2C_Unlock()
 #endif    
         
 struct SW6306_StatusTypedef

@@ -31,8 +31,12 @@ uint8_t pm_api_get_block_mask(void);
 
 /* 数据刷新请求 / 唤醒数据就绪门闩（唤醒预取：先查后显） */
 void pm_api_request_data_refresh(void);   /* 外部（EXINT 中断）：请求立即刷新数据镜像（单一 flag） */
-uint8_t pm_api_data_refresh_pending(void);/* load_task 轮询：是否有待处理刷新请求 */
-void pm_api_data_refresh_done(void);      /* load_task：完成一轮完整读取后调用（清请求 + 置数据就绪） */
+enum { PM_SW = 1, PM_SENSOR = 2, PM_RTC = 4, PM_ALL = 7, PM_UI = 8 };
+uint32_t pm_refresh_pending(uint8_t device);
+void pm_refresh_done(uint8_t device, uint32_t generation, uint8_t ok);
+uint8_t pm_refresh_failed(void);
+int pm_worker_gated(uint8_t device);
+void pm_drain_nvm(void);
 void pm_api_mark_wake_data_stale(void);   /* powerdown_task：唤醒后置数据未就绪（阻塞 UI 亮屏） */
 uint8_t pm_api_wake_data_ready(void);     /* ui_task：唤醒数据是否已就绪 */
 
