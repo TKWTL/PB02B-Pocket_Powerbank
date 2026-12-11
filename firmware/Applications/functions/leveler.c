@@ -1,5 +1,5 @@
 /* leveler.c - iOS7风格水平仪，160x40：左102px图形、2px黑色间隔、右56px数据。
- * SC7A20仅由load_task读I2C，UI消费经六面校准的镜像。
+ * SC7A20仅由sensor_task读I2C，UI消费经六面校准的镜像。
  * X≈-1g：横地平线；Y≈+1g：左白右黑的竖地平线；
  * Z≈-1g：黑底白圆；Z>0：白底黑圆，重合处使用反色异或。
  */
@@ -13,91 +13,110 @@
 #define LEVEL_W           102
 #define LEVEL_GAP         2              /* 数据区左边留2px黑色间隔 */
 #define LEVEL_H           40
-#define LEVEL_PIXELS      (LEVEL_W * LEVEL_H) /* A8: 4080字节；绘制器已支持A8 */
 #define LEVEL_PERIOD_MS   40U            /* UI 25FPS，LOAD 25Hz */
 #define LEVEL_R           12             /* 铅锤双圆半径12px */
 #define LEVEL_PLUMB_ENTER 43.0f          /* 从水平进入铅锤：偏离Z轴<=43° */
 #define LEVEL_PLUMB_EXIT  47.0f          /* 从铅锤返回水平：偏离Z轴>=47° */
 
-static lv_obj_t *s_screen, *s_canvas, *s_label[4], *s_degree;
+static lv_obj_t *s_screen, *s_graph, *s_label[4], *s_degree;
 static lv_timer_t *s_timer;
-/* 原I2索引画布在当前LVGL软件渲染配置下未启用，故左侧始终全黑。
- * 改用已在小恐龙贴图上验证的A8透明度格式，背景黑、255为白。 */
-static uint32_t s_canvas_buf[(LEVEL_PIXELS + 3) / 4];
-static lv_draw_buf_t s_canvas_draw_buf;
+/* Horizon in doubled pixel coordinates, or the offset of the two circle centres. */
+static int32_t s_nx, s_ny, s_offset;
+static int16_t s_dx, s_dy;
+static bool s_white_bg, s_horizon;
 static char s_text[4][9] = {"X 0.00g", "Y 0.00g", "Z 0.00g", "  0.00"};
 static float s_ax, s_ay, s_az;
 static uint32_t s_sample_seq;
-static uint8_t s_sample_valid, s_mode;
+static uint8_t s_filter_samples, s_mode;
 /* 0: X方向地平线；1: Y方向地平线；2: Z轴铅锤双圆
  * X/Y/Z使用实测重力向量，允许在45°切换视图。 */
 static const float s_to_deg = 57.2957795f;
 
-/* 直接写A8像素：每帧先清零再重绘，避免透明A8留下上一帧伪影。 */
-static void pixel(uint8_t x, uint8_t y)
+/* Store only the frame geometry. The SW renderer owns the refresh buffer. */
+static void render_graphics(float x, float y, float z, float h, float plumb_deg)
 {
-    ((uint8_t *)s_canvas_buf)[(uint16_t)y * LEVEL_W + x] = 255U;
-}
-static void tick_pixel(uint8_t x, uint8_t y)
-{
-    /* 刻线与所在区域反色：即使覆盖白色地面也能看清。 */
-    ((uint8_t *)s_canvas_buf)[(uint16_t)y * LEVEL_W + x] ^= 255U;
+    if (s_mode == 2U) {
+        float gap = fminf(plumb_deg / 45.0f, 1.0f) * (4 * LEVEL_R);
+        float scale = h > 0.0001f ? gap / h : 0.0f;
+        s_dx = (int16_t)roundf(-y * scale);
+        s_dy = (int16_t)roundf(x * scale);
+        s_white_bg = z > 0.0f;
+    } else {
+        s_horizon = h > 0.0001f;
+        if (s_horizon) {
+            s_nx = (int32_t)roundf(-y / h * 32768.0f);
+            s_ny = (int32_t)roundf(x / h * 32768.0f);
+            s_offset = (int32_t)roundf(2.0f * 34.0f * z * 32768.0f);
+        }
+    }
+    lv_obj_invalidate(s_graph);
 }
 
-/* X=-1g上白下黑、Y=+1g左白右黑。地平线随Z偏移；
- * 铅锤双圆沿垂直于XY重力方向分离；Z>0采用白底黑圆。 */
-static void render_graphics(float xg, float yg, float zg, float plumb_deg)
+/* Append the two edges of a half-open XOR span; clipping is done at emission. */
+static void circle_edges(int *edges, unsigned *count, int cx, int cy, int row)
 {
-    int16_t x, y;
-    float h = sqrtf(xg * xg + yg * yg);
-    /* Z>0铅锤：白色背景；其他姿态：黑色背景。
-     * 整幅清空/填白再重绘，圆形及地平线不会留下上一帧伪影。 */
-    memset(s_canvas_buf, (s_mode == 2U && zg > 0.0f) ? 0xFF : 0,
-           sizeof(s_canvas_buf));
+    /* Largest |2*x-cx| with dx² + dy² < (2R)², indexed by |2*y-cy|. */
+    static const uint8_t extent[2 * LEVEL_R] = {23, 23, 23, 23, 23, 23, 23, 22, 22, 22, 21, 21, 20, 20, 19, 18, 17, 16, 15, 14, 13, 11, 9, 6};
+    int dy = 2 * row - cy;
+    if (dy < 0) dy = -dy;
+    if (dy >= 2 * LEVEL_R) return;
+    /* Both circle centres stay at least 53 half-pixels from the left edge. */
+    edges[(*count)++] = (cx - extent[dy] + 1) / 2;
+    edges[(*count)++] = (cx + extent[dy]) / 2 + 1;
+}
+
+static unsigned row_edges(int row, int edges[6])
+{
+    unsigned n = 0;
     if (s_mode == 2U) {
-        /* 双圆的连线相对旧版旋转90°，垂直于XY重力方向。
-         * 45°时分离、靠近Z轴时逐渐完全重合；允许圆从屏幕外移入。 */
-        /* 分离速度加倍：同一铅锤角对应两倍圆心间距。 */
-        float gap = plumb_deg * (4.0f * LEVEL_R) / 45.0f;
-        float dx = 0.0f, dy = 0.0f;
-        int16_t x1, y1, x2, y2;
-        if (gap > 4.0f * LEVEL_R) gap = 4.0f * LEVEL_R;
-        if (h > 0.0001f) {
-            float ux = -yg / h, uy = xg / h;
-            dx = gap * ux;
-            dy = gap * uy;
+        if (s_white_bg) { edges[n++] = 0; edges[n++] = LEVEL_W; }
+        circle_edges(edges, &n, LEVEL_W - 1 - s_dx, LEVEL_H - 1 - s_dy, row);
+        circle_edges(edges, &n, LEVEL_W - 1 + s_dx, LEVEL_H - 1 + s_dy, row);
+    } else if (s_horizon) {
+        int32_t left = s_offset + s_ny * (2 * row - LEVEL_H + 1) - s_nx * (LEVEL_W - 1);
+        int32_t right = left + 2 * s_nx * (LEVEL_W - 1);
+        if (left >= 0 || right >= 0) {
+            edges[n++] = left >= 0 ? 0 : (-left + 2 * s_nx - 1) / (2 * s_nx);
+            edges[n++] = right >= 0 ? LEVEL_W : left / (-2 * s_nx) + 1;
         }
-        /* 圆心使用双倍像素坐标，以半像素中心画24px直径的圆。 */
-        x1 = (LEVEL_W - 1) - (int16_t)roundf(dx);
-        y1 = (LEVEL_H - 1) - (int16_t)roundf(dy);
-        x2 = (LEVEL_W - 1) + (int16_t)roundf(dx);
-        y2 = (LEVEL_H - 1) + (int16_t)roundf(dy);
-        for (y = 0; y < LEVEL_H; ++y) {
-            for (x = 0; x < LEVEL_W; ++x) {
-                int32_t a = (2*x-x1)*(2*x-x1) + (2*y-y1)*(2*y-y1);
-                int32_t b = (2*x-x2)*(2*x-x2) + (2*y-y2)*(2*y-y2);
-                if ((a < 4*LEVEL_R*LEVEL_R) !=
-                    (b < 4*LEVEL_R*LEVEL_R))
-                    tick_pixel((uint8_t)x, (uint8_t)y);
-            }
+        if (row == LEVEL_H / 2) {
+            edges[n++] = 4; edges[n++] = 13;
+            edges[n++] = LEVEL_W - 13; edges[n++] = LEVEL_W - 4;
         }
-    } else if (h > 0.0001f) {
-        /* Z分量改变地平线位置，不强制分界线通过画布中心。 */
-        float nx = -yg / h, ny = xg / h;
-        float offset = 34.0f * zg; /* 地平线中点偏移加倍 */
-        for (y = 0; y < LEVEL_H; ++y) {
-            for (x = 0; x < LEVEL_W; ++x) {
-                float f = nx * (x - (LEVEL_W-1)*0.5f) +
-                          ny * (y - (LEVEL_H-1)*0.5f) + offset;
-                if (f >= 0.0f) pixel((uint8_t)x, (uint8_t)y);
-            }
-        }
-        /* 两侧短划线固定在中线，随黑白背景反色。 */
-        for (x = 4; x <= 12; ++x) tick_pixel((uint8_t)x, 20U);
-        for (x = LEVEL_W - 13; x < LEVEL_W - 4; ++x)
-            tick_pixel((uint8_t)x, 20U);
     }
-    lv_obj_invalidate(s_screen);
+    /* Sorted edge pairs are precisely the white runs, including XOR overlaps. */
+    for (unsigned i = 1; i < n; ++i) {
+        int edge = edges[i];
+        unsigned j = i;
+        while (j && edges[j - 1] > edge) { edges[j] = edges[j - 1]; --j; }
+        edges[j] = edge;
+    }
+    return n;
+}
+
+static void draw_graph(lv_event_t *event)
+{
+    lv_layer_t *layer = lv_event_get_layer(event);
+    lv_area_t box, clip;
+    lv_obj_get_coords(s_graph, &box);
+    clip = layer->_clip_area;
+    clip.x1 = LV_MAX(clip.x1, box.x1);
+    clip.x2 = LV_MIN(clip.x2, box.x2);
+    clip.y1 = LV_MAX(clip.y1, box.y1);
+    clip.y2 = LV_MIN(clip.y2, box.y2);
+    if (clip.x1 > clip.x2 || clip.y1 > clip.y2) return;
+    lv_draw_fill_dsc_t fill;
+    lv_draw_fill_dsc_init(&fill);
+    fill.color = lv_color_white();
+    for (int y = clip.y1; y <= clip.y2; ++y) {
+        int edges[6];
+        unsigned count = row_edges(y - box.y1, edges);
+        for (unsigned i = 0; i < count; i += 2) {
+            lv_area_t span = { LV_MAX(clip.x1, box.x1 + edges[i]), y,
+                               LV_MIN(clip.x2, box.x1 + edges[i + 1] - 1), y };
+            if (span.x1 <= span.x2) lv_draw_fill(layer, &fill, &span);
+        }
+    }
 }
 
 /* 格式固定：X-1.00g / Y 0.00g / Z 0.00g；统一小数点列。 */
@@ -139,14 +158,17 @@ static void level_tick(lv_timer_t *timer)
     uint32_t seq;
     (void)timer;
     if (!SC7A20_AlgoLevelerGet(&x, &y, &z, &seq)) return;
-    if (seq == s_sample_seq) return;
+    if (s_filter_samples && seq == s_sample_seq) return;
     s_sample_seq = seq;
-    if (!s_sample_valid) {
-        s_ax = x; s_ay = y; s_az = z; s_sample_valid = 1U;
+    if (!s_filter_samples) {
+        s_ax = x; s_ay = y; s_az = z; s_filter_samples = 1U;
     } else {
-        s_ax += 0.2f * (x - s_ax); /* EMA，平滑气泡且不积累持久误差 */
-        s_ay += 0.2f * (y - s_ay);
-        s_az += 0.2f * (z - s_az);
+        /* Warm up on the samples already received, then use the steady 1/5 EMA. */
+        if (s_filter_samples < 5U) ++s_filter_samples;
+        float gain = 1.0f / s_filter_samples;
+        s_ax += gain * (x - s_ax);
+        s_ay += gain * (y - s_ay);
+        s_az += gain * (z - s_az);
     }
     x = s_ax * 0.001f; y = s_ay * 0.001f; z = s_az * 0.001f;
 
@@ -170,21 +192,21 @@ static void level_tick(lv_timer_t *timer)
         angle = (s_mode == 0U ? atan2f(fabsf(y), fabsf(x)) :
                  atan2f(fabsf(x), fabsf(y))) * s_to_deg;
     }
-    render_graphics(x, y, z, plumb_deg);
+    render_graphics(x, y, z, h, plumb_deg);
     print_g(0U, 'X', x); print_g(1U, 'Y', y); print_g(2U, 'Z', z);
     print_angle(angle);
     /* 角度符号始终白色，不随平衡状态变色。 */
 }
 
 /* 水平仪在运行期间持续采样、禁止进入DeepSleep；
- * 进入/退出仍通过load_task切换50Hz/25Hz ODR，UI不直接执行I2C。 */
+ * 进入/退出仍通过sensor_task切换50Hz/25Hz ODR，UI不直接执行I2C。 */
 static void level_create(void)
 {
     uint8_t i;
     if (s_screen) return;
-    s_sample_valid = 0U; s_sample_seq = 0U;
+    s_filter_samples = 0U; s_sample_seq = 0U;
     s_mode = 0U;
-    /* 重入不沿用上一次的临时数值，等待load_task刷新三轴镜像。 */
+    /* 重入不沿用上一次的临时数值，等待sensor_task刷新三轴镜像。 */
     memcpy(s_text[0], "X 0.00g", 8);
     memcpy(s_text[1], "Y 0.00g", 8);
     memcpy(s_text[2], "Z 0.00g", 8);
@@ -202,15 +224,12 @@ static void level_create(void)
     lv_obj_remove_flag(s_screen, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scrollbar_mode(s_screen, LV_SCROLLBAR_MODE_OFF);
 
-    s_canvas = lv_canvas_create(s_screen);
-    /* 直接用A8源像素（尺寸102x40），配白色image_recolor。
-     * A8=0透出黑色底板，A8=255显示纯白，不需要调色板。 */
-    lv_draw_buf_init(&s_canvas_draw_buf, LEVEL_W, LEVEL_H, LV_COLOR_FORMAT_A8,
-                     LEVEL_W, s_canvas_buf, sizeof(s_canvas_buf));
-    lv_canvas_set_draw_buf(s_canvas, &s_canvas_draw_buf);
-    lv_obj_set_style_image_recolor(s_canvas, lv_color_white(), 0);
-    lv_obj_set_style_image_recolor_opa(s_canvas, LV_OPA_COVER, 0);
-    lv_obj_set_pos(s_canvas, 0, 0);
+    s_graph = lv_obj_create(s_screen);
+    lv_obj_remove_style_all(s_graph);
+    lv_obj_remove_flag(s_graph, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(s_graph, LEVEL_W, LEVEL_H);
+    lv_obj_set_pos(s_graph, 0, 0);
+    lv_obj_add_event_cb(s_graph, draw_graph, LV_EVENT_DRAW_MAIN, NULL);
 
     /* 102px图形 + 2px黑色间隔 + 7字符×8px=56px数值，刚好160px。 */
     for (i = 0U; i < 4U; ++i) {
@@ -236,15 +255,14 @@ static void level_create(void)
     lv_obj_set_style_pad_all(s_degree, 0, 0);
 
     s_timer = lv_timer_create(level_tick, LEVEL_PERIOD_MS, NULL);
-    lv_timer_pause(s_timer);
-    render_graphics(-1.0f, 0.0f, 0.0f, 0.0f);
+    render_graphics(-1.0f, 0.0f, 0.0f, 1.0f, 0.0f);
 }
 static void level_activate(void)
 {
     if (!s_screen) return;
+    level_tick(NULL);
     lv_screen_load(s_screen);
     lv_obj_invalidate(s_screen);
-    lv_timer_resume(s_timer);
 }
 static void level_run(app_action_t action)
 {
@@ -257,7 +275,7 @@ static void level_destroy(void)
     pm_api_set_sleep_block(PM_BLOCK_LEVELER, 0U);
     if (s_timer) { lv_timer_delete(s_timer); s_timer = NULL; }
     if (s_screen) { lv_obj_delete(s_screen); s_screen = NULL; }
-    s_canvas = s_degree = NULL;
+    s_graph = s_degree = NULL;
     for (uint8_t i = 0U; i < 4U; ++i) s_label[i] = NULL;
     ui_orientation_lock_set(0U);
 }
