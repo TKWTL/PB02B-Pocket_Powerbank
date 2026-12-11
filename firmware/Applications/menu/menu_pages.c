@@ -610,14 +610,14 @@ static void port_c1_role_apply(menu_item_t *it)
 
 static const menu_item_t menu_items_auto_output_off[] = {
     MENU_ITEM_BACK_("Return"),
+    MENU_ITEM_ENUM_("Idle Timeout", &SW6306_AutoOffTimeIndex, s_auto_off_opts, 8, auto_off_apply),
+    MENU_ITEM_VALUE_("Idle Threshold", &SW6306_AutoOffThreshold_mA, 0, 100, 4, "mA", auto_off_apply),
     MENU_ITEM_TOGGLE_("Port Auto Home", &s_port_auto_home, "On", "Off", NULL),
     MENU_ITEM_TOGGLE_("C1 Input Enable", &SW6306_C1InputEnable, "On", "Off", port_c1_role_apply),
     MENU_ITEM_TOGGLE_("C1 Output Enable", &SW6306_C1OutputEnable, "On", "Off", port_c1_role_apply),
     MENU_ITEM_TOGGLE_("C1 Input Fast", &SW6306_PortC1InFast, "On", "Off", port_fast_apply),
     MENU_ITEM_TOGGLE_("C1 Output Fast", &SW6306_PortC1OutFast, "On", "Off", port_fast_apply),
     MENU_ITEM_TOGGLE_("A1 Output Fast", &SW6306_PortA1OutFast, "On", "Off", port_fast_apply),
-    MENU_ITEM_ENUM_("Idle Timeout", &SW6306_AutoOffTimeIndex, s_auto_off_opts, 8, auto_off_apply),
-    MENU_ITEM_VALUE_("Idle Threshold", &SW6306_AutoOffThreshold_mA, 0, 100, 4, "mA", auto_off_apply),
 };
 MENU_PAGE_("Port Settings", menu_page_auto_output_off, menu_items_auto_output_off);
 
