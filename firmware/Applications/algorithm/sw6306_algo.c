@@ -33,19 +33,21 @@
 #define SW6306_CMD_PORT_QC        (1U << 14)
 #define SW6306_CMD_C1_ROLE        (1U << 15)
 
-sw6306_algo_config_t SW6306_AlgoConfig = {
-    1U, 1U,             /* PD out/in */
-    1U, 1U, 1U,         /* PD to SCP/VOOC/UFCS：默认响应 */
-    1U, 1U,             /* PPS1/PPS3 */
-    1U, 1U,             /* QC/FCP */
-    1U, 1U,             /* AFC out/in */
-    1U, 1U, 1U,         /* HVSCP out/LVSCP out/SCP in */
-    1U, 1U,             /* PE/SFCP */
-    1U, 1U,             /* VOOC out/in */
-    1U,                 /* SVOOC */
-    1U, 1U,             /* UFCS out/in */
-    55, 30              /* output/input W */
-};
+#define SW6306_CONFIG_DEFAULT { \
+    1U, 1U,             /* PD out/in */ \
+    1U, 1U, 1U,         /* PD to SCP/VOOC/UFCS：默认响应 */ \
+    1U, 1U,             /* PPS1/PPS3 */ \
+    1U, 1U,             /* QC/FCP */ \
+    1U, 1U,             /* AFC out/in */ \
+    1U, 1U, 1U,         /* HVSCP out/LVSCP out/SCP in */ \
+    1U, 1U,             /* PE/SFCP */ \
+    1U, 1U,             /* VOOC out/in */ \
+    1U,                 /* SVOOC */ \
+    1U, 1U,             /* UFCS out/in */ \
+    SW6306_OUTPUT_POWER_MAX, SW6306_INPUT_POWER_MAX /* output/input W */ \
+}
+
+sw6306_algo_config_t SW6306_AlgoConfig = SW6306_CONFIG_DEFAULT;
 
 /***************************** 通用命令请求机制开始 *****************************/
 /* UI/算法只置 RAM bit；真正的 SW6306 寄存器写由 SW6306_task 调用
@@ -67,10 +69,13 @@ static uint32_t s_last_high_load_tick;
 static uint8_t s_slow_stop_count;
 
 /* RAM-only parameters; not written to NVM. */
-uint16_t SW6306_LowCurrentThreshold_mA = 80U;
+#define SW6306_LOW_CURRENT_DEFAULT_MA 80U
+#define SW6306_AUTO_OFF_DEFAULT_INDEX 3
+#define SW6306_AUTO_OFF_DEFAULT_MA 12
+uint16_t SW6306_LowCurrentThreshold_mA = SW6306_LOW_CURRENT_DEFAULT_MA;
 /* 5s,10s,30s,1min(default),5min,15min,30min,Disabled. */
-int32_t SW6306_AutoOffTimeIndex = 3;
-int32_t SW6306_AutoOffThreshold_mA = 12;
+int32_t SW6306_AutoOffTimeIndex = SW6306_AUTO_OFF_DEFAULT_INDEX;
+int32_t SW6306_AutoOffThreshold_mA = SW6306_AUTO_OFF_DEFAULT_MA;
 static const uint16_t s_auto_off_seconds[7] = {5U,10U,30U,60U,300U,900U,1800U};
 static uint32_t s_auto_off_start;
 static uint8_t s_auto_off_running, s_auto_off_fired;
@@ -681,6 +686,9 @@ void SW6306_AlgoProcessCommands(void)
 
     if (cmd & SW6306_CMD_REINIT) {
         SW6306_AlgoInvalidateDischargeSession();
+        s_special_mode = SW6306_SPECIAL_NONE;
+        s_slow_stop_count = 0U;
+        SW6306_AlgoResetAutoOffTimer();
         SW6306_MarkUninitialized();
         cmd &= (uint16_t)~SW6306_CMD_REINIT;
     }
@@ -969,7 +977,19 @@ void SW6306_AlgoRequestRecordFactoryCapacity(void)
 
 void SW6306_AlgoRequestReinit(void)
 {
-    sw6306_algo_set_command(SW6306_CMD_REINIT);
+    /* 菜单直接绑定这些RAM配置；手动复位先恢复默认，避免Init后重放旧值。
+     * 普通故障/低功耗恢复仍走OnDriverReinitialized，保留用户设置。 */
+    taskENTER_CRITICAL();
+    SW6306_AlgoConfig = (sw6306_algo_config_t)SW6306_CONFIG_DEFAULT;
+    SW6306_PortC1InFast = SW6306_PortC1OutFast = SW6306_PortA1OutFast = 1U;
+    SW6306_C1InputEnable = SW6306_C1OutputEnable = 1U;
+    SW6306_LowCurrentThreshold_mA = SW6306_LOW_CURRENT_DEFAULT_MA;
+    SW6306_AutoOffTimeIndex = SW6306_AUTO_OFF_DEFAULT_INDEX;
+    SW6306_AutoOffThreshold_mA = SW6306_AUTO_OFF_DEFAULT_MA;
+    s_special_toggle_req = 0U;
+    s_commands |= SW6306_CMD_REINIT;
+    taskEXIT_CRITICAL();
+    SW6306_TaskRequestService();
 }
 /***************************** UI/菜单请求接口结束 ******************************/
 

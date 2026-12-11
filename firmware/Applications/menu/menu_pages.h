@@ -49,6 +49,8 @@ uint8_t menu_auto_flip_get(void);
 
 /* DeepSleep 唤醒后，超过该休眠时长则临时显示主界面；0=关闭。 */
 uint32_t menu_wake_home_after_sec(void);
+/* 真实USB端口新连接时临时显示主界面，默认开启。 */
+uint8_t menu_port_auto_home_get(void);
 
 #ifdef __cplusplus
 }

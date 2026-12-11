@@ -1370,6 +1370,7 @@ uint8_t SW6306_ReadSystemStatus(void);          //读取REG0x18系统实时状�
 //端口状态相关操作
 SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG); //更新端口状态镜像寄存器(0x13,0x18,0x19,0x1C,0x1D)
 uint32_t SW6306_PortReadSequence(void);   /* PortStatusLoad成功完成一次后递增 */
+uint8_t SW6306_ReadExternalPortMask(void); /* 最新成功快照，bit0=C1连接，bit1=A1在线 */
 uint8_t SW6306_C1PortIdle(void);         /* 仅C1断开，实时I2C检查；失败时返回0 */
 uint8_t SW6306_TransportPortsIdle(void);        //实时读取端口与CC；I2C失败或占用均返回0
 uint8_t SW6306_IsC1Output(void);                //C1通路已打开且作为Source
@@ -1465,7 +1466,7 @@ SW6306_RET SW6306_IbusForceCtrlSet(SW6306_ARGS(uint8_t status));    //设置是�
 SW6306_RET SW6306_Init(SW6306_NOARG);         //初始化，最好系统上电后立刻执行
 uint8_t SW6306_IsInitialized(void);             //纯状态查询：仅返回initialized，不校验PowerLoad镜像
 uint8_t SW6306_ValidateInitialized(void);        //仅在fresh PowerLoad后调用；校验PISET/POSET，失配会清initialized，须在SW6306_PowerLoad()后执行
-SW6306_RET SW6306_MarkUninitialized(SW6306_NOARG); //手动失能已初始化标志（供 UI 调用；是否重新 Init 由读回配置判定）
+SW6306_RET SW6306_MarkUninitialized(SW6306_NOARG); //手动复位：恢复默认输出功率目标并清initialized
 
 #ifdef __cplusplus
 }

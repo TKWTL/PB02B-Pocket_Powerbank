@@ -27,6 +27,7 @@ static void sw6306_i2c_failed(void)
 static void sw6306_i2c_succeeded(void) { s_i2c_fail_groups = 0U; }
 
 static volatile uint32_t s_port_read_seq; /* 每次PortStatus完整成功读取递增 */
+static volatile uint8_t s_external_port_mask; /* bit0=C1, bit1=A1; 不含内部A2 */
 static uint8_t s_pomax_target = SW6306_OUTPUT_POWER_MAX;   // 运行时最大输出功率目标（W），Init 写入、可由 SetMaxOutputPower 修改
 
 /* 功率设置会立即重算并重播协议电流能力；实现定义在初始化区。 */
@@ -317,6 +318,11 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG)//更新端口状态镜像寄存�
         SW6306_Status.typec_stat = t[2];//0x19
         SW6306_Status.typea_qcin = t[3];//0x1C
         SW6306_Status.port_stat  = t[4];//0x1D
+        s_external_port_mask = ((t[2] & (SW6306_TYPEC_C1MSK | SW6306_TYPEC_C1_CC1 |
+                                         SW6306_TYPEC_C1_CC2)) ||
+                                (t[4] & (SW6306_PORT_STA_C1SRC | SW6306_PORT_STA_C1SNK |
+                                         SW6306_PORT_STA_C1OL)) ? 1U : 0U) |
+                               ((t[4] & SW6306_PORT_STA_A1OL) ? 2U : 0U);
         ++s_port_read_seq; /* 镜像就绪后发布新快照；WLED/A2仅确认新快照 */
     }
     SW6306_MUTEX_GIVE;
@@ -325,6 +331,11 @@ SW6306_RET SW6306_PortStatusLoad(SW6306_NOARG)//更新端口状态镜像寄存�
 uint32_t SW6306_PortReadSequence(void)
 {
     return s_port_read_seq;
+}
+
+uint8_t SW6306_ReadExternalPortMask(void)
+{
+    return s_external_port_mask;
 }
 
 /* C1角色切换只需检查C1本身，A1或WLED-A2活动不阻塞C1的安全改配；
@@ -1583,11 +1594,12 @@ uint8_t SW6306_ValidateInitialized(void)
     return 0U;
 }
 
-/* 手动失能已初始化标志（供 UI/算法请求强制重新初始化）。
- * 置 0 后 SW6306_task 会触发 ForceOff+Init。 */
+/* 手动复位：恢复Init使用的输出功率目标并失能已初始化标志。
+ * 置 0 后 SW6306_task 会触发 ForceOff+Init；故障重初始化不经过此入口。 */
 SW6306_RET SW6306_MarkUninitialized(SW6306_NOARG)
 {
     SW6306_FUNC_BEGIN;
+    s_pomax_target = SW6306_OUTPUT_POWER_MAX;
     s_page = SW_PAGE_UNKNOWN;
     SW6306_Status.initialized = 0;
     SW6306_FUNC_END;

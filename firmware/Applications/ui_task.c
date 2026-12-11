@@ -417,6 +417,28 @@ static void ui_scan_tick_cb(lv_timer_t *t)
     (void)t;
 }
 
+/* 只消费成功读取的端口快照，并逐口检测插入边沿。
+ * 与长休眠唤醒相同，只临时隐藏菜单，不打断工具/游戏应用。 */
+static void ui_port_auto_home_tick(void)
+{
+    static uint32_t last_seq;
+    static uint8_t last_ports;
+    uint32_t seq = SW6306_PortReadSequence();
+    uint8_t ports, inserted;
+
+    if (!SW6306_IsInitialized() || seq == last_seq) return;
+    if (menu_ui_transition_busy() && !pm_api_lcd_blank_get()) return;
+    ports = SW6306_ReadExternalPortMask();
+    inserted = last_seq != 0U && (ports & (uint8_t)~last_ports) != 0U;
+    last_seq = seq;
+    last_ports = ports;
+
+    if (inserted && menu_port_auto_home_get() && menu_is_active()) {
+        if (pm_api_lcd_blank_get()) s_wake_main_no_anim = 1U;
+        menu_show_main_locked();
+    }
+}
+
 void ui_task(void *pvParameters)
 {
     (void)pvParameters;
@@ -469,6 +491,8 @@ void ui_task(void *pvParameters)
              * 不依赖本分支是否被执行（PM 可能在 ui_task 下次检查前就回到 RUN）。 */
             continue;
         }
+
+        ui_port_auto_home_tick();
 
         /* ── 显示输出门闩 ──────────────────────────────────────────────────────
          * 睡前面板被 DISPOFF（并置门闩），这里在"PM 已回到 RUN"后统一收尾：

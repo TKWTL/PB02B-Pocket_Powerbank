@@ -106,7 +106,7 @@ void SW6306_AlgoRequestPowerApply(void);
 void SW6306_AlgoRequestPortFastChargeApply(void);
 void SW6306_AlgoRequestC1RoleApply(void);
 void SW6306_AlgoRequestRecordFactoryCapacity(void);
-void SW6306_AlgoRequestReinit(void);
+void SW6306_AlgoRequestReinit(void); /* 手动恢复移动电源配置默认值，再清初始化标志 */
 void SW6306_AlgoRequestSpecialToggle(void);
 void SW6306_AlgoRequestTransportMode(void); /* 异步检查端口后才提交PM运输请求 */
 uint8_t SW6306_AlgoTakeTransportDenied(void); /* UI取拒绝事件一次 */
