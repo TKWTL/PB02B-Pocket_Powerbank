@@ -8,7 +8,7 @@
  *   - reset.c         系统复位与运输模式
  *   - leveler.c       水平仪（SC7A20校准数据、25Hz GUI及休眠采样切换）
  *   - dinosaur_game.c 小恐龙游戏（退出保留进度的LVGL应用）
- *   - dinosaur_icon.c 小恐龙XBM转A8图形资源
+ *   - dinosaur_icon.c 小恐龙XBM转A1图形资源
  *
  * 新增功能函数步骤：
  *  1. 新建对应的 <功能>.c/.h 并保持同名（如 leveler.c/.h）；

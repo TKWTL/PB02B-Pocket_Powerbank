@@ -1,7 +1,7 @@
 /* dinosaur_game.c - 160x40 LVGL 小恐龙
  * 参考：https://github.com/hjl240/STM32DinoGame
  * MENU 退出不清进度；NEXT/CONF 跳跃，生命归零后按键重新开局。
- * 图像资源为 dinosaur_icon.c 中的 A8，固定对象池，最高分仅 RAM。
+ * 图像资源为 dinosaur_icon.c 中的 A1，固定对象池，最高分仅 RAM。
  */
 #include "dinosaur_game.h"
 #include "dinosaur_icon.h"
@@ -290,7 +290,7 @@ static void draw_game(void)
         if (g.dead) lv_obj_remove_flag(over[i], LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(over[i], LV_OBJ_FLAG_HIDDEN);
     }
-    /* A8 精灵的透明区必须显示本帧背景，避免移动精灵、地面留下残影。
+    /* A1 精灵的透明区必须显示本帧背景，避免移动精灵、地面留下残影。
      * 根屏背景已设置 LV_OPA_COVER，整屏 invalidate 可重绘全部 160x40。
      * 只在 draw_game 被调用时执行，不创建额外全屏缓存或对象。 */
     lv_obj_invalidate(screen);

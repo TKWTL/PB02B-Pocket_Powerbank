@@ -1,4 +1,4 @@
-/* dinosaur_icon.h - 小恐龙游戏 A8 图像描述符（不含游戏逻辑） */
+/* dinosaur_icon.h - 小恐龙游戏 A1 图像描述符（不含游戏逻辑） */
 #ifndef DINOSAUR_ICON_H
 #define DINOSAUR_ICON_H
 

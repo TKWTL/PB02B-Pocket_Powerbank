@@ -6,7 +6,7 @@
 - `menu_pages.h/.c`：唯一页面树、菜单项实例、应用回调、英文键/中文翻译表和语言选择。
 - `menu_ui.c`：LVGL TEXT/ICON/WORD 渲染、布局、滚动动画、选择项编辑。
 - `menu_theme.c/.h`：主题色与亮/暗模式。
-- `menu_icons.c/.h`：根图标 A8 资源。
+- `menu_icons.c/.h`：根图标 A1 资源。
 - `Applications/fonts/lv_font_menucn_12.c`：Fusion Pixel 12px 1bpp 精简中文+ASCII字形；生成脚本位于 `tools/fonts/build_lvgl_font.py`。
 - `ui_task.c`：FreeRTOS界面线程，按键事件→菜单/应用；不要在此执行SW6306等慢速I²C操作。
 
@@ -37,7 +37,7 @@ TEXT页右上角索引显示菜单层级，例如 `2/5`、`>2/4`、`>>2/12`。�
 
 ## 移植要点
 
-提供LVGL 9的显示适配、tick、输入事件，确认分辨率160×40、4-SPI/屏幕方向和内存配额。屏幕大小变化时重新审查 `MENU_SCR_W/H`、文字省略/滚动、图标间距和A8缓冲。把芯片专用任务/资源由 `menu_pages.c` 的动作函数替换为目标平台接口；保存 `menu.c` 的页面状态机和 `menu_ui.c` 的渲染契约。
+提供LVGL 9的显示适配、tick、输入事件，确认分辨率160×40、4-SPI/屏幕方向和内存配额。屏幕大小变化时重新审查 `MENU_SCR_W/H`、文字省略/滚动、图标间距和图像解码缓冲。把芯片专用任务/资源由 `menu_pages.c` 的动作函数替换为目标平台接口；保存 `menu.c` 的页面状态机和 `menu_ui.c` 的渲染契约。
 
 ## 回归测试
 

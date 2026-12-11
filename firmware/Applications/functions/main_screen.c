@@ -467,7 +467,7 @@ static void main_timer_cb(lv_timer_t *t)
 
 /* ---------- 对象创建（改布局主要看这里） ----------
  * 【创建顺序 = 图层顺序】后建的盖在上面。电池栏自下而上是：
- *     A8 实心图标 → 黑色百分比 → 电量条 → 端部小条
+ *     A1 实心图标 → 黑色百分比 → 电量条 → 端部小条
  * 即电量条盖住实心图标（否则实心图会把条挡掉）。
  *
  * 【改动清单——每一步都对应一个可见元素】
@@ -477,7 +477,7 @@ static void main_timer_cb(lv_timer_t *t)
  *   4. 方向箭头（固定 x62..69，架在端口框与电池之间）
  *   5. 电池栏功率/电压两行
  *   6. 状态栏温度/ETA/时钟三行 + 各栏文字颜色
- *   7. 电池栏四层：A8 实心图标 → 黑色百分比 → 电量条 → 端部小条
+ *   7. 电池栏四层：A1 实心图标 → 黑色百分比 → 电量条 → 端部小条
  * 所有坐标都基于上面布局图的常量，尽量别再引入裸数字。 */
 
 
@@ -556,7 +556,7 @@ static void main_screen_create(void)
      * 一起被电量条压住而看不见。代价是它不再自动跟随图标移动，位置改为
      * 按 MAIN_BAT_X 手工对齐。 */
 
-    /* 电池实心图标（40x14 A8） */
+    /* 电池实心图标（40x14 A1） */
     s_bat_img = lv_image_create(s_scr);
     lv_image_set_src(s_bat_img, &main_icon_battery);
     lv_obj_set_style_image_recolor(s_bat_img, lv_color_hex(0xD0DCE0), 0);

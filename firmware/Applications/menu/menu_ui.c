@@ -886,7 +886,7 @@ static void apply_theme(const menu_page_t *pg, uint8_t index)
     /* 图标页顶部文字条：名称与时间始终高亮（主题色 primary） */
     lv_obj_set_style_text_color(s_icon_hint, t->primary, 0);
     lv_obj_set_style_text_color(s_icon_clock, t->primary, 0);
-    /* 图标页：A8 图标（透明背景）用 recolor 染成主题文字色 */
+    /* 图标页：A1 图标（透明背景）用 recolor 染成主题文字色 */
     for (i = 0; i < MENU_MAX_ICONS; i++) {
         lv_obj_set_style_image_recolor(s_icons[i].img, t->text, 0);
         lv_obj_set_style_image_recolor_opa(s_icons[i].img, LV_OPA_COVER, 0);
@@ -1619,7 +1619,7 @@ lv_obj_t *menu_ui_create(void)
     lv_label_set_text(s_icon_clock, "");
     lv_obj_add_flag(s_icon_clock, LV_OBJ_FLAG_HIDDEN);
 
-    /* 图标页对象池（预创建 A8 位图，默认隐藏；颜色由主题控制，尺寸用双位图 src 切换） */
+    /* 图标页对象池（预创建 A1 位图，默认隐藏；颜色由主题控制，尺寸用双位图 src 切换） */
     for (uint8_t i = 0; i < MENU_MAX_ICONS; i++) {
         s_icons[i].img = lv_image_create(s_scr);
         lv_image_set_src(s_icons[i].img, NULL);

@@ -30,7 +30,7 @@
 #include "mini_format.h"
 #include "menu_pages.h"
 #include "menu_theme.h"
-#include "menu_icons.h"     /* 根页图标（LVGL A8 位图） */
+#include "menu_icons.h"     /* 根页图标（LVGL A1 位图） */
 #include "applications.h"   /* 传感器/时间共享镜像（load_task 0.5s 同步）：g_sensor_mirror */
 #include "drivers.h"        /* 统一驱动包含头：GC9D01_SetBL / SW6306_SetMaxOutputPower 等 */
 #include "functions.h"     /* 菜单 MENU_ITEM_ACTION_ 调用的一次性函数（含主界面动作） */
