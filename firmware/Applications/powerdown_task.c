@@ -81,13 +81,13 @@ void pm_api_set_sleep_timeout(int timeout_sec)
 
 void pm_api_set_sleep_block(uint8_t mask, uint8_t enable)
 {
-    if (s_transport_req != 0U && enable != 0U) return;
-
-    if (enable != 0U) {
-        s_pm_block_mask |= mask;
-    } else {
+    taskENTER_CRITICAL();
+    if (enable == 0U) {
         s_pm_block_mask &= (uint8_t)(~mask);
+    } else if (!s_transport_req) {
+        s_pm_block_mask |= mask;
     }
+    taskEXIT_CRITICAL();
 }
 
 uint8_t pm_api_ui_should_block(void)

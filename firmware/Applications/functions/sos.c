@@ -28,13 +28,13 @@ static void sos_create(void)
     lv_obj_set_style_border_width(s_sos_screen, 0, 0);
     lv_obj_set_style_pad_all(s_sos_screen, 0, 0);
     label = lv_label_create(s_sos_screen);
-    lv_label_set_text(label, menu_tr("SOS ACTIVE\nAny key to stop"));
+    lv_label_set_text(label, menu_tr("SOS - Any key to stop"));
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(label, menu_font_main(), 0);
     lv_obj_set_style_text_line_space(label, 0, 0);
     lv_obj_set_width(label, lv_pct(100));
-    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 1);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 8);
 
     s_progress_track = lv_obj_create(s_sos_screen);
     lv_obj_remove_style_all(s_progress_track);
@@ -53,17 +53,22 @@ static void sos_create(void)
     lv_obj_set_style_bg_opa(s_progress_fill, LV_OPA_COVER, 0);
 
     s_progress_timer = lv_timer_create(sos_refresh, 50U, NULL);
-    WLED_AlgoRequestSOS(1U);
 }
 
 static void sos_activate(void)
 {
-    if (s_sos_screen) lv_screen_load(s_sos_screen);
+    if (s_sos_screen) {
+        lv_screen_load(s_sos_screen);
+        WLED_AlgoRequestSOS(1U);
+    }
 }
 
 static void sos_run(app_action_t action)
 {
-    if (action != APP_ACTION_NONE) menu_app_exit();
+    if (action != APP_ACTION_NONE) {
+        WLED_AlgoRequestSOS(0U);
+        menu_app_exit();
+    }
 }
 
 static void sos_destroy(void)

@@ -803,6 +803,7 @@ void SW6306_AlgoProcessCommands(void)
     }
     if (a2_event == 1U) SW6306_PortA2Insert();
     else if (a2_event == 2U) SW6306_PortA2Remove();
+    if (a2_event != 0U) SW6306_PortStatusLoad();
 
     if (cmd & (SW6306_CMD_FORCE_OFF | SW6306_CMD_C1_REMOVE | SW6306_CMD_C1_INSERT)) {
         SW6306_AlgoResetAutoOffTimer();
