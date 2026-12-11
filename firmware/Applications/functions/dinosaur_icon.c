@@ -12,6 +12,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_run0_data[] = {
 
 const lv_image_dsc_t dino_icon_run0 = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 16,
     .header.h = 16,
     .data_size = sizeof(dino_icon_run0_data),
@@ -26,6 +27,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_run1_data[] = {
 
 const lv_image_dsc_t dino_icon_run1 = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 16,
     .header.h = 16,
     .data_size = sizeof(dino_icon_run1_data),
@@ -40,6 +42,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_jump_data[] = {
 
 const lv_image_dsc_t dino_icon_jump = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 16,
     .header.h = 16,
     .data_size = sizeof(dino_icon_jump_data),
@@ -54,6 +57,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_end_data[] = {
 
 const lv_image_dsc_t dino_icon_end = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 16,
     .header.h = 16,
     .data_size = sizeof(dino_icon_end_data),
@@ -104,6 +108,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_ground_data[] = {
 
 const lv_image_dsc_t dino_icon_ground = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 597,
     .header.h = 8,
     .data_size = sizeof(dino_icon_ground_data),
@@ -117,6 +122,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_cactus0_data[] = {
 
 const lv_image_dsc_t dino_icon_cactus0 = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 8,
     .header.h = 16,
     .data_size = sizeof(dino_icon_cactus0_data),
@@ -131,6 +137,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_cactus1_data[] = {
 
 const lv_image_dsc_t dino_icon_cactus1 = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 16,
     .header.h = 16,
     .data_size = sizeof(dino_icon_cactus1_data),
@@ -146,6 +153,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_cactus2_data[] = {
 
 const lv_image_dsc_t dino_icon_cactus2 = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 24,
     .header.h = 16,
     .data_size = sizeof(dino_icon_cactus2_data),
@@ -161,6 +169,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_cactus3_data[] = {
 
 const lv_image_dsc_t dino_icon_cactus3 = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 24,
     .header.h = 16,
     .data_size = sizeof(dino_icon_cactus3_data),
@@ -175,6 +184,7 @@ LV_ATTRIBUTE_MEM_ALIGN static const uint8_t dino_icon_cloud_data[] = {
 
 const lv_image_dsc_t dino_icon_cloud = {
     .header.cf = LV_COLOR_FORMAT_A1,
+    .header.flags = LV_IMAGE_FLAGS_USER8,
     .header.w = 24,
     .header.h = 8,
     .data_size = sizeof(dino_icon_cloud_data),

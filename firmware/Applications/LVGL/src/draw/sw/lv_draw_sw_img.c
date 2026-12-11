@@ -201,9 +201,62 @@ void lv_draw_sw_layer(lv_draw_task_t * t, const lv_draw_image_dsc_t * draw_dsc, 
 #endif
 }
 
+/* PB02B: USER8 marks the game's plain, flash-resident A1 masks. Draw in
+ * task order so zero bits preserve the sky and any sprites underneath. */
+static bool draw_game_mask(lv_draw_task_t *t, const lv_draw_image_dsc_t *dsc,
+                           const lv_area_t *coords)
+{
+    lv_layer_t *layer = t->target_layer;
+    if(dsc->header.cf != LV_COLOR_FORMAT_A1 || dsc->header.flags != LV_IMAGE_FLAGS_USER8 ||
+       layer->color_format != LV_COLOR_FORMAT_RGB565_SWAPPED ||
+       dsc->opa != LV_OPA_COVER || dsc->recolor_opa != LV_OPA_COVER ||
+       dsc->rotation || dsc->skew_x || dsc->skew_y || dsc->tile ||
+       dsc->scale_x != LV_SCALE_NONE || dsc->scale_y != LV_SCALE_NONE ||
+       dsc->blend_mode != LV_BLEND_MODE_NORMAL || dsc->bitmap_mask_src ||
+       dsc->clip_radius || dsc->colorkey || lv_image_src_get_type(dsc->src) != LV_IMAGE_SRC_VARIABLE)
+        return false;
+
+    const lv_image_dsc_t *image = dsc->src;
+    uint32_t stride = dsc->header.stride;
+    if(!image->data || stride < (image->header.w + 7U) / 8U ||
+       stride * image->header.h > image->data_size ||
+       lv_area_get_width(coords) != image->header.w || lv_area_get_height(coords) != image->header.h)
+        return false;
+
+    lv_area_t area;
+    if(!lv_area_intersect(&area, coords, &t->clip_area) ||
+       !lv_area_intersect(&area, &area, &layer->buf_area)) return true;
+
+    uint16_t color = lv_color_to_u16(dsc->recolor);
+    int32_t first = area.x1 - coords->x1;
+    int32_t width = lv_area_get_width(&area);
+    const uint8_t *row = image->data + (area.y1 - coords->y1) * stride + first / 8;
+    uint8_t *dst_row = lv_draw_layer_go_to_xy(layer, area.x1 - layer->buf_area.x1,
+                                              area.y1 - layer->buf_area.y1);
+    for(int32_t y = area.y1; y <= area.y2; ++y) {
+        const uint8_t *src = row;
+        uint8_t mask = 0x80U >> (first & 7);
+        uint8_t *dst = dst_row;
+        for(int32_t x = 0; x < width; ++x, dst += 2) {
+            if(*src & mask) {
+                dst[0] = (uint8_t)(color >> 8);
+                dst[1] = (uint8_t)color;
+            }
+            mask >>= 1;
+            if(!mask) { mask = 0x80U; ++src; }
+        }
+        if(y < area.y2) {
+            row += stride;
+            dst_row += layer->draw_buf->header.stride;
+        }
+    }
+    return true;
+}
+
 void lv_draw_sw_image(lv_draw_task_t * t, const lv_draw_image_dsc_t * draw_dsc,
                       const lv_area_t * coords)
 {
+    if(draw_game_mask(t, draw_dsc, coords)) return;
     if(!draw_dsc->tile) {
         lv_draw_image_normal_helper(t, draw_dsc, coords, img_draw_core);
     }
