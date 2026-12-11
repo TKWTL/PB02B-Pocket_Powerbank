@@ -69,6 +69,18 @@ static uint8_t fb[MY_DISP_HOR_RES * 16 * 2 + GC9D01_RAMWR_TAIL_BYTES]
  *   GLOBAL FUNCTIONS
  **********************/
 
+/* Render complete pixel pairs at partial-window boundaries. LVGL also calls
+ * this event when choosing how many rows fit in a draw-buffer tile. Both
+ * dimensions of this panel are even, so rounding stays inside the screen. */
+static void disp_round_area(lv_event_t *event)
+{
+    lv_area_t *area = lv_event_get_param(event);
+    area->x1 &= ~1;
+    area->y1 &= ~1;
+    area->x2 |= 1;
+    area->y2 |= 1;
+}
+
 void lv_port_disp_init(void)
 {
     /*-------------------------
@@ -81,6 +93,7 @@ void lv_port_disp_init(void)
      * -----------------------------------*/
     lv_display_t * disp = lv_display_create(MY_DISP_HOR_RES, MY_DISP_VER_RES);
     lv_display_set_flush_cb(disp, disp_flush);
+    lv_display_add_event_cb(disp, disp_round_area, LV_EVENT_INVALIDATE_AREA, NULL);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
     
     /* Full-screen single buffer（fb 在文件作用域定义；此处只把 5120B 交给 LVGL，
@@ -145,23 +158,16 @@ static void disp_flush(lv_display_t * disp_drv, const lv_area_t * area, uint8_t 
     uint32_t w = (uint32_t)(area->x2 - area->x1 + 1);
     uint32_t h = (uint32_t)(area->y2 - area->y1 + 1);
 
-    /* RAMWR 写 w*h*2 + 4 字节（RGB565 + GC9D01 尾随 2 像素）：
-     * 该 40×160 模组在 XSTART=-60 偏移下，精确 w*h 像素写不满窗口右下角
-     * (x2,y2) 处 2×2（电池右下角黑点）。阻塞 SPI/精确长度均复现，已排除
-     * DMA 尾部与传输丢失——是模组/芯片固有特性（非法负偏移的未定义行为）。
-     * 多写 2 像素落在窗口末尾：右边界贴屏缘(x2=159)时落在面板外无影响。
-     * 若局部刷新(右边界在屏内)出现毛边，需改按 x2==159 条件 +4。
-     * 这 4 字节由 disp_fill_ramwr_tail() 显式填 0x10；缓冲区尾部余量正好是 4B。 */
-    uint32_t px_cnt = w * h * 2;
-
-    /* 3) 设置窗口 + 连续写入像素流 */
+    uint32_t bytes = w * h * BYTE_PER_PIXEL;
+    /* Keep the module's last-two-pixel workaround at the right screen edge.
+     * Interior windows must only receive the pixels rendered for that tile. */
+    if (area->x2 == MY_DISP_HOR_RES - 1) {
+        disp_fill_ramwr_tail(px_map, bytes);
+        bytes += GC9D01_RAMWR_TAIL_BYTES;
+    }
     GC9D01_SetWindow((uint16_t)area->x1, (uint16_t)area->y1, (uint16_t)area->x2, (uint16_t)area->y2);
+    GC9D01_RamWrite(px_map, bytes);
 
-    /* px_map 是 LVGL 提供的像素块起始地址（lv_refr.c 传的是缓冲区首地址）；
-       RGB565 时每像素 2 字节；多送的 2 像素显式填 0x10，不读缓冲区残留 */
-    disp_fill_ramwr_tail(px_map, px_cnt);
-    GC9D01_RamWrite(px_map, px_cnt + GC9D01_RAMWR_TAIL_BYTES);
-    
     lv_display_flush_ready(disp_drv);
 }
 
