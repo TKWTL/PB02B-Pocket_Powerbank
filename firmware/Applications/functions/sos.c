@@ -28,15 +28,15 @@ static void sos_create(void)
     lv_obj_set_style_border_width(s_sos_screen, 0, 0);
     lv_obj_set_style_pad_all(s_sos_screen, 0, 0);
     label = lv_label_create(s_sos_screen);
-    lv_label_set_text(label, menu_tr("SOS - Any key to stop"));
+    lv_label_set_text(label, menu_tr("SOS ACTIVE\nAny key to stop"));
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(label, menu_font_main(), 0);
     lv_obj_set_style_text_line_space(label, 0, 0);
     lv_obj_set_width(label, lv_pct(100));
     /* The compact CJK font can draw below its nominal line box. */
-    lv_obj_set_height(label, lv_font_get_line_height(menu_font_main()) + 2);
-    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 8);
+    lv_obj_set_height(label, 2 * lv_font_get_line_height(menu_font_main()) + 2);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 1);
 
     s_progress_track = lv_obj_create(s_sos_screen);
     lv_obj_remove_style_all(s_progress_track);
