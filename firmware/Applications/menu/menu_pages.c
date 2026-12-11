@@ -400,18 +400,16 @@ static void auto_flip_apply(menu_item_t *it)
     menu_auto_flip_set(s_auto_flip);
 }
 
-/* ==================== 页面前向声明（套娃：任意页面可引用任意页面，无顺序限制）
- * 注意：这里用不带 static 的试探性定义，与下方 MENU_PAGE_* 宏展开的
- * 正式定义（也不带 static）链接属性一致；链接器合并为同一份 RAM 对象。 */
-menu_page_t menu_page_display, menu_page_time, menu_page_powerbank, menu_page_reset;
-menu_page_t menu_page_settings;
-menu_page_t menu_page_sleep_wake, menu_page_system, menu_page_factory_option;
-menu_page_t menu_page_factory_unlock, menu_page_factory_locked, menu_page_transport, menu_page_transport_denied;
-menu_page_t menu_page_sos, menu_page_screen_test_confirm, menu_page_accel_calibrate;
-menu_page_t menu_page_status;      /* ui_task 用 &menu_page_status 判断当前页 */
-menu_page_t menu_page_status_battery, menu_page_status_accel, menu_page_status_timer, menu_page_status_fault, menu_page_status_system;
-menu_page_t menu_page_protocol1, menu_page_protocol2, menu_page_powerlimit, menu_page_auto_output_off;
-menu_page_t menu_page_tools, menu_page_about;
+/* 页面先声明，条目数组可直接引用其他页的只读描述符。 */
+extern const menu_page_t menu_page_display, menu_page_time, menu_page_powerbank, menu_page_reset;
+extern const menu_page_t menu_page_settings;
+extern const menu_page_t menu_page_sleep_wake, menu_page_system, menu_page_factory_option;
+extern const menu_page_t menu_page_factory_unlock, menu_page_factory_locked, menu_page_transport, menu_page_transport_denied;
+extern const menu_page_t menu_page_sos, menu_page_screen_test_confirm, menu_page_accel_calibrate;
+extern const menu_page_t menu_page_status;      /* ui_task 用 &menu_page_status 判断当前页 */
+extern const menu_page_t menu_page_status_battery, menu_page_status_accel, menu_page_status_timer, menu_page_status_fault, menu_page_status_system;
+extern const menu_page_t menu_page_protocol1, menu_page_protocol2, menu_page_powerlimit, menu_page_auto_output_off;
+extern const menu_page_t menu_page_tools, menu_page_about;
 
 /* ==================== 显示页（Display，三级，归拢显示相关项） ==================== */
 static const menu_item_t menu_items_display[] = {
@@ -471,17 +469,17 @@ void menu_time_read(void)
 /* 菜单只产生 RAM 请求；RTC 的实时合并与 I2C 提交都在 sd3078_algo/load_task。 */
 static void time_apply(menu_item_t *it)
 {
-    if (it && it->value_ptr == &s_time_sec) {
+    if (it && it->data.value.ptr == &s_time_sec) {
         (void)SD3078_AlgoRequestTimeFieldSet(SD3078_TIME_FIELD_SEC, (uint8_t)s_time_sec);
-    } else if (it && it->value_ptr == &s_time_min) {
+    } else if (it && it->data.value.ptr == &s_time_min) {
         (void)SD3078_AlgoRequestTimeFieldSet(SD3078_TIME_FIELD_MIN, (uint8_t)s_time_min);
-    } else if (it && it->value_ptr == &s_time_hour) {
+    } else if (it && it->data.value.ptr == &s_time_hour) {
         (void)SD3078_AlgoRequestTimeFieldSet(SD3078_TIME_FIELD_HOUR, (uint8_t)s_time_hour);
-    } else if (it && it->value_ptr == &s_time_day) {
+    } else if (it && it->data.value.ptr == &s_time_day) {
         (void)SD3078_AlgoRequestTimeFieldSet(SD3078_TIME_FIELD_DAY, (uint8_t)s_time_day);
-    } else if (it && it->value_ptr == &s_time_month) {
+    } else if (it && it->data.value.ptr == &s_time_month) {
         (void)SD3078_AlgoRequestTimeFieldSet(SD3078_TIME_FIELD_MONTH, (uint8_t)s_time_month);
-    } else if (it && it->value_ptr == &s_time_year) {
+    } else if (it && it->data.value.ptr == &s_time_year) {
         (void)SD3078_AlgoRequestTimeFieldSet(SD3078_TIME_FIELD_YEAR, (uint8_t)s_time_year);
     }
 }

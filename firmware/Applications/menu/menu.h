@@ -13,7 +13,7 @@
  *    本项目借用其下列思想，但改用 LVGL 9 渲染、条目仍存数组（非链表）：
  *      1) 双向链表循环滚动        → menu.c 索引按方向取模（环形），见 menu_next/prev
  *      2) UI_Animation 的 PID 动画 → menu_ui.c 的 PID 滑动切换（位置类动画 ki 必须为 0）
- *      3) lastJumpItem 记忆       → menu_page_t.last_index（返回上级恢复原选中项）
+ *      3) lastJumpItem 记忆       → menu_page_runtime_t.last_index（返回上级恢复原选中项）
  *      4) UI_PAGE_ICON 图标页     → MENU_PAGE_ICON + menu_icon_t（选中 30x30 / 未选中 20x20）
  *      5) UI_ACTION 动作枚举      → app_action_t（按键在 ui_task 统一映射为语义动作）
  *      6) 菜单项即应用            → menu_app_t 生命周期（进入 create / 退出 destroy）
@@ -86,32 +86,37 @@ typedef struct {
 #define MENU_ICON_NORM   20   /* 未选中图标尺寸 */
 
 struct menu_item_t {
-    const char *label;           /* 显示文本（中文接入后可为 UTF-8 字符串） */
-    menu_item_type_t type;
-    const menu_page_t *target;   /* PAGE / BACK 使用 */
-    menu_action_fn action;       /* ACTION:点击；TOGGLE:翻转后；VALUE:步进后 */
-    uint8_t *toggle_ptr;         /* TOGGLE */
-    const char *toggle_on;       /* TOGGLE 开显示（可 NULL，默认 ON） */
-    const char *toggle_off;      /* TOGGLE 关显示（可 NULL，默认 OFF） */
-    int32_t *value_ptr;          /* VALUE/ENUM */
-    int32_t value_min, value_max, value_step;
-    const char *unit;            /* VALUE 单位（可 NULL） */
-    const char * const *enum_opts; /* ENUM：选项文本数组（元素经 menu_tr 本地化，可 NULL） */
-    uint8_t enum_count;          /* ENUM：选项数量 */
+    const char *label;
+    menu_action_fn action;
+    uint8_t type;
+    union {
+        const menu_page_t *page;
+        const struct menu_app_t *app;
+        struct { uint8_t *ptr; const char *on, *off; } toggle;
+        struct {
+            int32_t *ptr;
+            const char *unit;
+            int16_t min, max, step;
+        } value;
+        struct { int32_t *ptr; const char *const *opts; uint8_t count; } enumeration;
+    } data;
 };
 
+typedef struct {
+    int16_t head_x;
+    uint8_t last_index, word_top;
+} menu_page_runtime_t;
+
 struct menu_page_t {
+    menu_page_runtime_t *runtime;
     const char *title;           /* 页标题 */
     const menu_item_t *items;    /* 条目数组 */
-    uint8_t item_count;
-    uint8_t last_index;          /* 记忆：上次在该页选中的条目（MiaoUI lastJumpItem 特性） */
-    uint8_t type;                /* menu_page_type_t */
-    int16_t head_x;              /* ICON：滚动偏移 */
     const menu_icon_t *icons;    /* ICON：图标数组 */
 
     const char * const *word_lines; /* WORD：逻辑行数组 */
+    uint8_t item_count;
+    uint8_t type;                   /* menu_page_type_t */
     uint8_t word_line_count;        /* WORD：逻辑行数 */
-    uint8_t word_top;               /* WORD_INFO：3行窗口首行 */
     uint8_t word_mode;              /* menu_word_mode_t */
     menu_action_fn word_action;     /* WORD_CONFIRM：末页CONF动作，可NULL */
     menu_word_hook_fn word_hook;    /* WORD_ACTION：ENTER/TICK/EXIT hook */
@@ -124,48 +129,38 @@ struct menu_page_t {
  *   3) 用 MENU_PAGE_* 声明页面（自动按数组长度计数）。
  * 子菜单套娃：条目用 MENU_ITEM_PAGE_(label, &子页)。
  */
-#define MENU_ITEM_BACK_(l)          { (l), MENU_ITEM_BACK,   NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, NULL }
-#define MENU_ITEM_PAGE_(l, p)       { (l), MENU_ITEM_PAGE,   (const menu_page_t *)(p), NULL, NULL, NULL, NULL, NULL, 0, 0, 0, NULL }
-#define MENU_ITEM_ACTION_(l, fn)    { (l), MENU_ITEM_ACTION, NULL, (fn), NULL, NULL, NULL, NULL, 0, 0, 0, NULL }
-#define MENU_ITEM_TOGGLE_(l, ptr, on, off, fn) \
-    { (l), MENU_ITEM_TOGGLE, NULL, (fn), (ptr), (on), (off), NULL, 0, 0, 0, NULL }
-#define MENU_ITEM_VALUE_(l, ptr, mn, mx, st, u, fn) \
-    { (l), MENU_ITEM_VALUE, NULL, (fn), NULL, NULL, NULL, (ptr), (mn), (mx), (st), (u) }
-/* ENUM：ptr=选项下标(int32_t*)，opts=选项文本数组，cnt=选项数量；步进在 [0, cnt-1] 间循环 */
-#define MENU_ITEM_ENUM_(l, ptr, opts, cnt, fn) \
-    { (l), MENU_ITEM_ENUM, NULL, (fn), NULL, NULL, NULL, (ptr), 0, (int32_t)((cnt) - 1), 1, NULL, (opts), (uint8_t)(cnt) }
-#define MENU_ITEM_INFO_(l)          { (l), MENU_ITEM_INFO,   NULL, NULL, NULL, NULL, NULL, NULL, 0, 0, 0, NULL }
-/* 应用：target 存 menu_app_t*（运行时强转），进入接管全屏，退出回进入点 */
-#define MENU_ITEM_APP_(l, app)      { (l), MENU_ITEM_APP,    (const menu_page_t *)(app), NULL, NULL, NULL, NULL, NULL, 0, 0, 0, NULL }
+#define MENU_ITEM_BACK_(l)          { .label=(l), .type=MENU_ITEM_BACK }
+#define MENU_ITEM_PAGE_(l, p)       { .label=(l), .type=MENU_ITEM_PAGE, .data.page=(p) }
+#define MENU_ITEM_ACTION_(l, fn)    { .label=(l), .type=MENU_ITEM_ACTION, .action=(fn) }
+#define MENU_ITEM_TOGGLE_(l, p, on_text, off_text, fn) \
+    { .label=(l), .type=MENU_ITEM_TOGGLE, .action=(fn), .data.toggle={ (p), (on_text), (off_text) } }
+#define MENU_ITEM_VALUE_(l, p, mn, mx, st, u, fn) \
+    { .label=(l), .type=MENU_ITEM_VALUE, .action=(fn), .data.value={ (p), (u), (mn), (mx), (st) } }
+#define MENU_ITEM_ENUM_(l, p, options, cnt, fn) \
+    { .label=(l), .type=MENU_ITEM_ENUM, .action=(fn), .data.enumeration={ (p), (options), (cnt) } }
+#define MENU_ITEM_INFO_(l)          { .label=(l), .type=MENU_ITEM_INFO }
+#define MENU_ITEM_APP_(l, a)        { .label=(l), .type=MENU_ITEM_APP, .data.app=(a) }
 
-/* 文本页定义（items 必须是可 sizeof 的数组） */
-#define MENU_PAGE_(title, var, items) \
-    menu_page_t var = { (title), (items), \
-        (uint8_t)(sizeof(items) / sizeof((items)[0])), 0, MENU_PAGE_TEXT, 0, NULL, \
-        NULL, 0, 0, MENU_WORD_INFO, NULL, NULL }
-/* 图标页定义 */
-#define MENU_PAGE_ICON_(title, var, items, icons) \
-    menu_page_t var = { (title), (items), \
-        (uint8_t)(sizeof(items) / sizeof((items)[0])), 0, MENU_PAGE_ICON, 0, (icons), \
-        NULL, 0, 0, MENU_WORD_INFO, NULL, NULL }
-/* WORD页：独立全屏3行文本窗口；纵向滚动复用TEXT的共享PID动画参数。 */
+/* Each descriptor owns a zero-initialized runtime object with static lifetime. */
+#define MENU_COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define MENU_PAGE_(name, var, rows) \
+    const menu_page_t var = { .runtime=&(menu_page_runtime_t){0}, .title=(name), .items=(rows), .item_count=MENU_COUNT(rows), .type=MENU_PAGE_TEXT }
+#define MENU_PAGE_ICON_(name, var, rows, images) \
+    const menu_page_t var = { .runtime=&(menu_page_runtime_t){0}, .title=(name), .items=(rows), .item_count=MENU_COUNT(rows), .type=MENU_PAGE_ICON, .icons=(images) }
 #define MENU_WORD_INFO_(var, lines) \
-    menu_page_t var = { NULL, NULL, 0, 0, MENU_PAGE_WORD, 0, NULL, \
-        (lines), (uint8_t)(sizeof(lines) / sizeof((lines)[0])), 0, MENU_WORD_INFO, NULL, NULL }
+    const menu_page_t var = { .runtime=&(menu_page_runtime_t){0}, .type=MENU_PAGE_WORD, .word_lines=(lines), .word_line_count=MENU_COUNT(lines), .word_mode=MENU_WORD_INFO }
 #define MENU_WORD_CONFIRM_(var, lines, fn) \
-    menu_page_t var = { NULL, NULL, 0, 0, MENU_PAGE_WORD, 0, NULL, \
-        (lines), (uint8_t)(sizeof(lines) / sizeof((lines)[0])), 0, MENU_WORD_CONFIRM, (fn), NULL }
+    const menu_page_t var = { .runtime=&(menu_page_runtime_t){0}, .type=MENU_PAGE_WORD, .word_lines=(lines), .word_line_count=MENU_COUNT(lines), .word_mode=MENU_WORD_CONFIRM, .word_action=(fn) }
 #define MENU_WORD_ACTION_(var, lines, hook) \
-    menu_page_t var = { NULL, NULL, 0, 0, MENU_PAGE_WORD, 0, NULL, \
-        (lines), (uint8_t)(sizeof(lines) / sizeof((lines)[0])), 0, MENU_WORD_ACTION, NULL, (hook) }
+    const menu_page_t var = { .runtime=&(menu_page_runtime_t){0}, .type=MENU_PAGE_WORD, .word_lines=(lines), .word_line_count=MENU_COUNT(lines), .word_mode=MENU_WORD_ACTION, .word_hook=(hook) }
 
 #define MENU_STACK_DEPTH 8
 
 typedef struct {
-    menu_page_t *page;                    /* 当前页（可写，用于记忆 last_index） */
+    const menu_page_t *page;                    /* 当前页的只读描述符 */
     uint8_t index;                        /* 当前条目下标 */
     bool editing;                         /* VALUE 编辑态 */
-    menu_page_t *stack[MENU_STACK_DEPTH]; /* 返回栈 */
+    const menu_page_t *stack[MENU_STACK_DEPTH]; /* 返回栈 */
     uint8_t depth;
     bool active;                          /* 菜单是否打开 */
     int8_t nav_dir;                       /* 最近导航方向：+1 NEXT/前进，-1 PREV/后退（循环滚动时索引比较会判错方向，用它） */
@@ -181,7 +176,7 @@ void menu_open_last(void);   /* 恢复到菜单关闭前的页面（功能界面
 void menu_show_main_locked(void); /* 长时间休眠唤醒：临时显示主屏，保留菜单现场 */
 void menu_open_from_main(void);   /* 主屏MENU：锁屏态回原页面，否则打开根菜单 */
 void menu_close(void);
-void menu_enter_page(menu_page_t *pg); /* 动作回调动态进入页面（Factory gate等） */
+void menu_enter_page(const menu_page_t *pg); /* 动作回调动态进入页面（Factory gate等） */
 void menu_process(void);                /* 每个UI循环执行WORD_ACTION hook */
 /* ---------- 统一按键动作（仿 MiaoUI UI_ACTION） ----------
  * 物理按键在 UI 调度层一次性映射为语义化动作；菜单系统与

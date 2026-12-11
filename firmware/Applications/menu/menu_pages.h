@@ -18,16 +18,16 @@
 extern "C" {
 #endif
 
-extern menu_page_t menu_page_root;
-extern menu_page_t menu_page_status;
-extern menu_page_t menu_page_status_battery;
-extern menu_page_t menu_page_status_accel;
-extern menu_page_t menu_page_status_timer;
-extern menu_page_t menu_page_status_fault;
-extern menu_page_t menu_page_status_system;
-extern menu_page_t menu_page_time;
-extern menu_page_t menu_page_transport;
-extern menu_page_t menu_page_transport_denied;
+extern const menu_page_t menu_page_root;
+extern const menu_page_t menu_page_status;
+extern const menu_page_t menu_page_status_battery;
+extern const menu_page_t menu_page_status_accel;
+extern const menu_page_t menu_page_status_timer;
+extern const menu_page_t menu_page_status_fault;
+extern const menu_page_t menu_page_status_system;
+extern const menu_page_t menu_page_time;
+extern const menu_page_t menu_page_transport;
+extern const menu_page_t menu_page_transport_denied;
 
 /* 状态页实时信息缓冲区（由 menu_status_refresh 定时更新） */
 extern char menu_status_bat[24];

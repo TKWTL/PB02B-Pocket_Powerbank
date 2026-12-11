@@ -149,9 +149,9 @@ static void fmt_item_text(const menu_item_t *it, bool editing, bool selected, ch
     case MENU_ITEM_TOGGLE: {
         /* 选中：显示完整选项（如 "Language: English"）；未选中已在函数开头
          * 统一返回纯 label，不显示箭头/选项。 */
-        uint8_t on = it->toggle_ptr ? *it->toggle_ptr : 0;
-        const char *txt = on ? (it->toggle_on ? it->toggle_on : "ON")
-                             : (it->toggle_off ? it->toggle_off : "OFF");
+        uint8_t on = it->data.toggle.ptr ? *it->data.toggle.ptr : 0;
+        const char *txt = on ? (it->data.toggle.on ? it->data.toggle.on : "ON")
+                             : (it->data.toggle.off ? it->data.toggle.off : "OFF");
         if (strcmp(it->label, "Language") == 0) {
             mini_snprintf(buf, len, "%s:%s", menu_tr(it->label), menu_tr(txt));
         } else {
@@ -161,12 +161,14 @@ static void fmt_item_text(const menu_item_t *it, bool editing, bool selected, ch
     }
     case MENU_ITEM_VALUE:
     case MENU_ITEM_ENUM: {
-        int32_t v = it->value_ptr ? *it->value_ptr : 0;
-        if (it->type == MENU_ITEM_ENUM && it->enum_opts && (uint8_t)v < it->enum_count) {
+        bool is_enum = it->type == MENU_ITEM_ENUM;
+        int32_t *ptr = is_enum ? it->data.enumeration.ptr : it->data.value.ptr;
+        int32_t v = ptr ? *ptr : 0;
+        if (is_enum && it->data.enumeration.opts && v >= 0 && v < it->data.enumeration.count) {
             /* 枚举：显示 "label: 选项文本"（选项经 menu_tr 本地化） */
-            mini_snprintf(buf, len, "%s: %s", menu_tr(it->label), menu_tr(it->enum_opts[v]));
-        } else if (it->unit) {
-            mini_snprintf(buf, len, "%s: %d %s", menu_tr(it->label), (int)v, menu_tr(it->unit));
+            mini_snprintf(buf, len, "%s: %s", menu_tr(it->label), menu_tr(it->data.enumeration.opts[v]));
+        } else if (!is_enum && it->data.value.unit) {
+            mini_snprintf(buf, len, "%s: %d %s", menu_tr(it->label), (int)v, menu_tr(it->data.value.unit));
         } else {
             mini_snprintf(buf, len, "%s: %d", menu_tr(it->label), (int)v);
         }
@@ -994,7 +996,7 @@ static void word_apply(const menu_page_t *pg, bool refresh_text)
 
 static void word_redraw(const menu_page_t *pg)
 {
-    float target = (float)pg->word_top * MENU_WORD_PITCH;
+    float target = (float)pg->runtime->word_top * MENU_WORD_PITCH;
 
     if (s_word_page != pg) {
         s_word_page = pg;
@@ -1022,7 +1024,7 @@ static void icon_redraw(const menu_state_t *st, const menu_page_t *pg)
 
     /* 刚进入图标页（打开菜单/页面切换）：head_x 定位到保存值，图标直接到位 */
     if (!s_icon_page_was) {
-        s_head_x_cur = s_head_x_target = pg->head_x;
+        s_head_x_cur = s_head_x_target = pg->runtime->head_x;
         menu_anim_init(&s_head_pid, (float)s_head_x_cur, (float)s_head_x_target);
         for (i = 0; i < n; i++) {
             menu_icon_obj_t *ic = &s_icons[i];

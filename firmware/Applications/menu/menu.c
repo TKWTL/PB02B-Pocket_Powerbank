@@ -34,10 +34,10 @@ void menu_init(void)
 {
     /* 根图标页冷启动默认选中 Tools（index 1）。
      * 后续仍由 last_index 记忆用户最后停留的图标。 */
-    menu_page_root.last_index = (menu_page_root.item_count > 1U) ? 1U : 0U;
+    menu_page_root.runtime->last_index = (menu_page_root.item_count > 1U) ? 1U : 0U;
 
     s_menu.page    = &menu_page_root;
-    s_menu.index   = menu_page_root.last_index;
+    s_menu.index   = menu_page_root.runtime->last_index;
     s_menu.editing = false;
     s_menu.depth   = 0;
     s_menu.active  = false;
@@ -57,7 +57,7 @@ static uint8_t menu_entry_index(const menu_page_t *pg)
 
     if (!pg || pg->type == MENU_PAGE_WORD) return 0U;
 
-    idx = pg->last_index;
+    idx = pg->runtime->last_index;
     if (pg->type != MENU_PAGE_ICON) {
         if (idx == 0U) {
             idx = 1U;
@@ -91,11 +91,11 @@ void menu_open(void)
     s_menu.depth   = 0;
     s_menu.active  = true;
     s_menu.nav_dir = 0;
-    s_menu.page->last_index = s_menu.index;
+    s_menu.page->runtime->last_index = s_menu.index;
     /* 图标页：退出菜单不保留位置状态（head_x 重置为选中项居中），
        但保留选中图标（last_index 上面已恢复） */
     if (s_menu.page->type == MENU_PAGE_ICON) {
-        s_menu.page->head_x = icon_head_center(s_menu.index);
+        s_menu.page->runtime->head_x = icon_head_center(s_menu.index);
     }
     request_redraw();
 }
@@ -115,7 +115,7 @@ void menu_open_last(void)
     s_menu.nav_dir = 0;
     s_menu.active  = true;
     if (s_menu.page->type == MENU_PAGE_ICON) {
-        s_menu.page->head_x = icon_head_center(s_menu.index);
+        s_menu.page->runtime->head_x = icon_head_center(s_menu.index);
     } else if (s_menu.page->type == MENU_PAGE_WORD &&
                s_menu.page->word_mode == MENU_WORD_ACTION &&
                s_menu.page->word_hook) {
@@ -208,7 +208,7 @@ bool menu_has_prev(void)
 {
     if (!s_menu.page) return false;
     if (s_menu.page->type == MENU_PAGE_WORD) {
-        return s_menu.page->word_top > 0U;
+        return s_menu.page->runtime->word_top > 0U;
     }
     return s_menu.page->item_count > 1U;
 }
@@ -218,7 +218,7 @@ bool menu_has_next(void)
     if (!s_menu.page) return false;
     if (s_menu.page->type == MENU_PAGE_WORD) {
         if (s_menu.page->word_mode == MENU_WORD_CONFIRM) return true; /* 末页NEXT=Exit */
-        return (uint16_t)s_menu.page->word_top + 3U < s_menu.page->word_line_count;
+        return (uint16_t)s_menu.page->runtime->word_top + 3U < s_menu.page->word_line_count;
     }
     return s_menu.page->item_count > 1U;
 }
@@ -230,7 +230,7 @@ const menu_item_t *menu_current_item(void)
     return &s_menu.page->items[s_menu.index];
 }
 
-static void push_page(menu_page_t *pg)
+static void push_page(const menu_page_t *pg)
 {
     if (!pg) return;
     if (s_menu.depth < MENU_STACK_DEPTH) {
@@ -238,12 +238,12 @@ static void push_page(menu_page_t *pg)
     }
     /* 记忆当前页选中位置（MiaoUI：lastJumpItem）；
        图标页的滚动位置 head_x 就存在 page 结构里，进入下一级即随页面保存 */
-    s_menu.page->last_index = s_menu.index;
+    s_menu.page->runtime->last_index = s_menu.index;
     s_menu.page    = pg;
     s_menu.index   = menu_entry_index(pg);
-    pg->last_index = s_menu.index;
+    pg->runtime->last_index = s_menu.index;
     if (pg->type == MENU_PAGE_WORD) {
-        pg->word_top = 0U;
+        pg->runtime->word_top = 0U;
         if (pg->word_mode == MENU_WORD_ACTION && pg->word_hook) {
             pg->word_hook(MENU_WORD_HOOK_ENTER);
         }
@@ -252,7 +252,7 @@ static void push_page(menu_page_t *pg)
     s_menu.nav_dir = 1;                /* 前进 */
     /* 子页若是图标页，重置滚动位置为选中项居中 */
     if (pg->type == MENU_PAGE_ICON) {
-        pg->head_x = icon_head_center(s_menu.index);
+        pg->runtime->head_x = icon_head_center(s_menu.index);
     }
 }
 
@@ -263,16 +263,16 @@ static void pop_page(void)
         s_menu.page->word_hook(MENU_WORD_HOOK_EXIT);
     }
     if (s_menu.depth > 0) {
-        menu_page_t *parent = s_menu.stack[--s_menu.depth];
+        const menu_page_t *parent = s_menu.stack[--s_menu.depth];
         s_menu.page  = parent;
-        s_menu.index = parent->last_index;   /* 返回上一级：恢复其选中项（MiaoUI lastJumpItem 特性） */
+        s_menu.index = parent->runtime->last_index;   /* 返回上一级：恢复其选中项（MiaoUI lastJumpItem 特性） */
         /* 图标页：head_x 在 page 结构里，push 时已随页面保存，此处自动恢复 */
     }
     s_menu.editing = false;
     s_menu.nav_dir = -1;               /* 后退 */
 }
 
-void menu_enter_page(menu_page_t *pg)
+void menu_enter_page(const menu_page_t *pg)
 {
     if (!s_menu.active || !pg) return;
     push_page(pg);
@@ -281,7 +281,7 @@ void menu_enter_page(menu_page_t *pg)
 
 void menu_process(void)
 {
-    menu_page_t *pg = s_menu.page;
+    const menu_page_t *pg = s_menu.page;
     if (s_menu.active && pg && pg->type == MENU_PAGE_WORD &&
         pg->word_mode == MENU_WORD_ACTION && pg->word_hook) {
         pg->word_hook(MENU_WORD_HOOK_TICK);
@@ -292,7 +292,7 @@ void menu_process(void)
 void menu_page_set_head_x(int16_t x)
 {
     if (s_menu.page) {
-        s_menu.page->head_x = x;
+        s_menu.page->runtime->head_x = x;
     }
 }
 
@@ -306,8 +306,8 @@ void menu_handle_key(uint32_t lv_key)
 
     /* --- WORD独立按键语义：完全绕过TEXT条目导航 --- */
     if (s_menu.page && s_menu.page->type == MENU_PAGE_WORD) {
-        menu_page_t *pg = s_menu.page;
-        uint8_t at_end = ((uint16_t)pg->word_top + 3U >= pg->word_line_count) ? 1U : 0U;
+        const menu_page_t *pg = s_menu.page;
+        uint8_t at_end = ((uint16_t)pg->runtime->word_top + 3U >= pg->word_line_count) ? 1U : 0U;
 
         if (pg->word_mode == MENU_WORD_CONFIRM) {
             /* 确认页必须读到最后一屏。到末屏前 CONF 无效，只允许 PREV/NEXT 翻页；
@@ -316,10 +316,10 @@ void menu_handle_key(uint32_t lv_key)
                 if (at_end) {
                     pop_page();
                 } else {
-                    pg->word_top++;
+                    pg->runtime->word_top++;
                 }
             } else if (lv_key == LV_KEY_PREV) {
-                if (pg->word_top > 0U) pg->word_top--;
+                if (pg->runtime->word_top > 0U) pg->runtime->word_top--;
             } else if (lv_key == LV_KEY_ENTER && at_end) {
                 menu_action_fn action = pg->word_action;
                 pop_page();
@@ -328,9 +328,9 @@ void menu_handle_key(uint32_t lv_key)
         } else {
             /* INFO/ACTION：有边界滚动；CONF 随时返回。ACTION 的后台hook由 menu_process() 驱动。 */
             if (lv_key == LV_KEY_NEXT) {
-                if (!at_end) pg->word_top++;
+                if (!at_end) pg->runtime->word_top++;
             } else if (lv_key == LV_KEY_PREV) {
-                if (pg->word_top > 0U) pg->word_top--;
+                if (pg->runtime->word_top > 0U) pg->runtime->word_top--;
             } else if (lv_key == LV_KEY_ENTER) {
                 pop_page();
             }
@@ -343,23 +343,19 @@ void menu_handle_key(uint32_t lv_key)
 
     /* --- VALUE/ENUM 编辑态：NEXT/PREV 步进，ENTER 确认 --- */
     if (s_menu.editing && it && (it->type == MENU_ITEM_VALUE || it->type == MENU_ITEM_ENUM)) {
-        if (lv_key == LV_KEY_NEXT) {
-            int32_t v = *it->value_ptr + it->value_step;
+        if (lv_key == LV_KEY_NEXT || lv_key == LV_KEY_PREV) {
+            int direction = lv_key == LV_KEY_NEXT ? 1 : -1;
             if (it->type == MENU_ITEM_ENUM) {
-                if (v > it->value_max) v = it->value_min;   /* ENUM 循环：末项 → 首项 */
-            } else if (v > it->value_max) {
-                v = it->value_max;
+                int32_t *ptr = it->data.enumeration.ptr;
+                int32_t last = it->data.enumeration.count - 1;
+                if (direction > 0) *ptr = *ptr >= last ? 0 : *ptr + 1;
+                else *ptr = *ptr <= 0 ? last : *ptr - 1;
+            } else {
+                int32_t v = *it->data.value.ptr + direction * it->data.value.step;
+                if (v > it->data.value.max) v = it->data.value.max;
+                if (v < it->data.value.min) v = it->data.value.min;
+                *it->data.value.ptr = v;
             }
-            *it->value_ptr = v;
-            if (it->action) it->action((menu_item_t *)it);
-        } else if (lv_key == LV_KEY_PREV) {
-            int32_t v = *it->value_ptr - it->value_step;
-            if (it->type == MENU_ITEM_ENUM) {
-                if (v < it->value_min) v = it->value_max;   /* ENUM 循环：首项 → 末项 */
-            } else if (v < it->value_min) {
-                v = it->value_min;
-            }
-            *it->value_ptr = v;
             if (it->action) it->action((menu_item_t *)it);
         } else if (lv_key == LV_KEY_ENTER) {
             s_menu.editing = false;   /* 确认退出编辑 */
@@ -375,7 +371,7 @@ void menu_handle_key(uint32_t lv_key)
             if (s_menu.index >= s_menu.page->item_count) {
                 s_menu.index = 0;        /* 循环：末项 → 首项 */
             }
-            s_menu.page->last_index = s_menu.index;
+            s_menu.page->runtime->last_index = s_menu.index;
             s_menu.nav_dir = 1;
         }
         request_redraw();
@@ -388,7 +384,7 @@ void menu_handle_key(uint32_t lv_key)
             } else {
                 s_menu.index--;
             }
-            s_menu.page->last_index = s_menu.index;
+            s_menu.page->runtime->last_index = s_menu.index;
             s_menu.nav_dir = -1;
         }
         request_redraw();
@@ -409,8 +405,8 @@ void menu_handle_key(uint32_t lv_key)
             }
             break;
         case MENU_ITEM_PAGE:
-            if (it->target) {
-                push_page((menu_page_t *)it->target);
+            if (it->data.page) {
+                push_page(it->data.page);
             }
             break;
         case MENU_ITEM_ACTION:
@@ -419,13 +415,13 @@ void menu_handle_key(uint32_t lv_key)
             }
             break;
         case MENU_ITEM_APP:
-            if (it->target) {
-                menu_app_enter((const menu_app_t *)it->target);
+            if (it->data.app) {
+                menu_app_enter(it->data.app);
             }
             break;
         case MENU_ITEM_TOGGLE:
-            if (it->toggle_ptr) {
-                *it->toggle_ptr = (*it->toggle_ptr) ? 0 : 1;
+            if (it->data.toggle.ptr) {
+                *it->data.toggle.ptr = (*it->data.toggle.ptr) ? 0 : 1;
             }
             if (it->action) {
                 it->action((menu_item_t *)it);
