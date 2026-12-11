@@ -4,43 +4,51 @@
 #include "menu.h"
 
 static lv_obj_t *s_sos_screen;
-static lv_obj_t *s_progress_fill;
+static lv_obj_t *s_progress_fill, *s_progress_track;
 static lv_timer_t *s_progress_timer;
 #define SOS_BAR_WIDTH 140
 
 static void sos_refresh(lv_timer_t *timer)
 {
     (void)timer;
-    lv_obj_set_width(s_progress_fill, SOS_BAR_WIDTH * WLED_AlgoSOSProgress() / 100U);
+    int32_t width = SOS_BAR_WIDTH * WLED_AlgoSOSProgress() / 100U;
+    if (lv_obj_get_width(s_progress_fill) == width) return;
+    lv_obj_set_width(s_progress_fill, width);
+    lv_obj_invalidate(s_progress_track);
 }
 
 static void sos_create(void)
 {
-    lv_obj_t *label, *track;
+    lv_obj_t *label;
     if (s_sos_screen) return;
 
     s_sos_screen = lv_obj_create(NULL);
     lv_obj_set_scrollbar_mode(s_sos_screen, LV_SCROLLBAR_MODE_OFF);
     lv_obj_set_style_bg_color(s_sos_screen, lv_color_hex(0x101010), 0);
+    lv_obj_set_style_border_width(s_sos_screen, 0, 0);
+    lv_obj_set_style_pad_all(s_sos_screen, 0, 0);
     label = lv_label_create(s_sos_screen);
     lv_label_set_text(label, menu_tr("SOS ACTIVE\nAny key to stop"));
     lv_obj_set_style_text_color(label, lv_color_white(), 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_font(label, menu_font_main(), 0);
-    lv_obj_set_style_pad_all(s_sos_screen, 0, 0);
-    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_style_text_line_space(label, 0, 0);
+    lv_obj_set_width(label, lv_pct(100));
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, 1);
 
-    track = lv_obj_create(s_sos_screen);
-    lv_obj_remove_style_all(track);
-    lv_obj_set_size(track, SOS_BAR_WIDTH + 4, 6);
-    lv_obj_align(track, LV_ALIGN_BOTTOM_MID, 0, -1);
-    lv_obj_set_style_border_width(track, 1, 0);
-    lv_obj_set_style_border_color(track, lv_color_white(), 0);
-    lv_obj_remove_flag(track, LV_OBJ_FLAG_SCROLLABLE);
-    s_progress_fill = lv_obj_create(track);
+    s_progress_track = lv_obj_create(s_sos_screen);
+    lv_obj_remove_style_all(s_progress_track);
+    lv_obj_set_size(s_progress_track, SOS_BAR_WIDTH + 2, 6);
+    lv_obj_set_style_bg_color(s_progress_track, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_progress_track, LV_OPA_COVER, 0);
+    lv_obj_align(s_progress_track, LV_ALIGN_BOTTOM_MID, 0, -1);
+    lv_obj_set_style_border_width(s_progress_track, 1, 0);
+    lv_obj_set_style_border_color(s_progress_track, lv_color_white(), 0);
+    lv_obj_remove_flag(s_progress_track, LV_OBJ_FLAG_SCROLLABLE);
+    s_progress_fill = lv_obj_create(s_progress_track);
     lv_obj_remove_style_all(s_progress_fill);
-    lv_obj_set_size(s_progress_fill, 0, 2);
-    lv_obj_align(s_progress_fill, LV_ALIGN_LEFT_MID, 1, 0);
+    lv_obj_set_size(s_progress_fill, 0, 4);
+    lv_obj_align(s_progress_fill, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_set_style_bg_color(s_progress_fill, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(s_progress_fill, LV_OPA_COVER, 0);
 
