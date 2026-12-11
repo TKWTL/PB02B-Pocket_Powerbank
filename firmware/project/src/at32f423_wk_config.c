@@ -207,6 +207,9 @@ void wk_periph_clock_config(void)
   /* enable usart1 periph clock */
   crm_periph_clock_enable(CRM_USART1_PERIPH_CLOCK, TRUE);
 
+  /* enable adc1 periph clock */
+  crm_periph_clock_enable(CRM_ADC1_PERIPH_CLOCK, TRUE);
+
   /* enable scfg periph clock */
   crm_periph_clock_enable(CRM_SCFG_PERIPH_CLOCK, TRUE);
 }

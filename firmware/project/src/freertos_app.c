@@ -79,14 +79,11 @@ StaticSemaphore_t my_mutex03_buffer;
 
 /* Idle task control block and stack */
 static StackType_t idle_task_stack[configMINIMAL_STACK_SIZE];
-static StackType_t timer_task_stack[configTIMER_TASK_STACK_DEPTH];
 
 static StaticTask_t idle_task_tcb;
-static StaticTask_t timer_task_tcb;
 
 /* External Idle and Timer task static memory allocation functions */
 extern void vApplicationGetIdleTaskMemory( StaticTask_t ** ppxIdleTaskTCBBuffer, StackType_t ** ppxIdleTaskStackBuffer, uint32_t *pulIdleTaskStackSize );
-extern void vApplicationGetTimerTaskMemory( StaticTask_t ** ppxTimerTaskTCBBuffer, StackType_t ** ppxTimerTaskStackBuffer, uint32_t * pulTimerTaskStackSize );
 
 /*
   vApplicationGetIdleTaskMemory gets called when configSUPPORT_STATIC_ALLOCATION
@@ -97,16 +94,6 @@ void vApplicationGetIdleTaskMemory( StaticTask_t ** ppxIdleTaskTCBBuffer, StackT
   *ppxIdleTaskTCBBuffer = &idle_task_tcb;
   *ppxIdleTaskStackBuffer = &idle_task_stack[0];
   *pulIdleTaskStackSize = (uint32_t)configMINIMAL_STACK_SIZE;
-}
-/*
-  vApplicationGetTimerTaskMemory gets called when configSUPPORT_STATIC_ALLOCATION
-  equals to 1 and is required for static memory allocation support.
-*/
-void vApplicationGetTimerTaskMemory( StaticTask_t ** ppxTimerTaskTCBBuffer, StackType_t ** ppxTimerTaskStackBuffer, uint32_t * pulTimerTaskStackSize )
-{
-  *ppxTimerTaskTCBBuffer = &timer_task_tcb;
-  *ppxTimerTaskStackBuffer = &timer_task_stack[0];
-  *pulTimerTaskStackSize = (uint32_t)configTIMER_TASK_STACK_DEPTH;
 }
 
 void vApplicationIdleHook( void )

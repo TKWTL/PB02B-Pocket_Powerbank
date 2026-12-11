@@ -150,12 +150,12 @@ static void update_ports(void)
 
     if (a && c) {
         /* 双口同时活动：不显示协议（单组 qcstat 无法分口） */
-        mini_snprintf(buf, sizeof(buf), "#F85050 A#+#F8F818 C#:5V");
+        mini_snprintf(buf, sizeof(buf), "#F85050 A#+#D8D808 C#:5V");
     } else if (a) {
         mini_snprintf(buf, sizeof(buf), "#F85050 A#:%s",
                       short_proto(SW6306_ReadProtocol()));
     } else if (c) {
-        mini_snprintf(buf, sizeof(buf), "#F8F818 C#:%s",
+        mini_snprintf(buf, sizeof(buf), "#D8D808 C#:%s",
                       short_proto(SW6306_ReadProtocol()));
     } else {
         mini_snprintf(buf, sizeof(buf), "OFF");

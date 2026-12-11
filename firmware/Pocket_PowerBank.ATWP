@@ -124,7 +124,8 @@
             <ParametersSub name="Memory_allocation" value="1"/>
             <ParametersSub name="USE_IDLE_HOOK" value="1"/>
             <ParametersSub name="configUSE_TRACE_FACILITY" value="0"/>
-            <ParametersSub name="configTIMER_TASK_STACK_DEPTH" value="96"/>
+            <ParametersSub name="configUSE_TIMERS" value="0"/>
+            <ParametersSub name="INCLUDE_xTimerPendFunctionCall" value="0"/>
         </Parameters>
         <Tasks>
             <ParametersGroup>
