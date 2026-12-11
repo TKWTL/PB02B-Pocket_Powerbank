@@ -193,7 +193,11 @@ void load_task(void *pvParameters)
             continue;
         }
         uint32_t gen = pm_refresh_pending(PM_RTC);
-        if (s_sd3078_status != I2C_OK && app_due(&retry, pdMS_TO_TICKS(1000))) sd3078_try_init();
+        if (s_sd3078_status != I2C_OK && app_due(&retry, pdMS_TO_TICKS(1000))) {
+            Watchdog_EnterInit(WD_LOAD);
+            sd3078_try_init();
+            Watchdog_LeaveInit(WD_LOAD);
+        }
         /* 仅Status/System页请求，每秒最多一次；测量完成立刻掉电。 */
         if (s_mcu_adc_active &&
             (s_mcu_adc_last_tick == 0U ||

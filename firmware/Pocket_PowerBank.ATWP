@@ -392,7 +392,7 @@
         <RankSub RankNum="7" FixPosFlag="TRUE" FuncName="wk_nvic_config" InstanceName="NVIC" CodeSection="config nvic" MainDoNotCallFlag="FALSE"/>
         <RankSub RankNum="8" FixPosFlag="TRUE" FuncName="wk_timebase_init" InstanceName="SYSTEM" CodeSection="config timebase" MainDoNotCallFlag="FALSE"/>
         <RankSub RankNum="9" FixPosFlag="TRUE" FuncName="wk_gpio_config" InstanceName="GPIO" CodeSection="gpio function" MainDoNotCallFlag="FALSE"/>
-        <RankSub RankNum="10" FixPosFlag="FALSE" FuncName="wk_adc1_init" InstanceName="ADC1" CodeSection="adc1 function" MainDoNotCallFlag="FALSE"/>
+        <RankSub RankNum="10" FixPosFlag="FALSE" FuncName="wk_adc1_init" InstanceName="ADC1" CodeSection="adc1 function" MainDoNotCallFlag="TRUE"/>
         <RankSub RankNum="11" FixPosFlag="FALSE" FuncName="wk_dma1_channel1_init" InstanceName="DMA1_Channel1" CodeSection="dma1_channel1_init" MainDoNotCallFlag="FALSE"/>
         <RankSub RankNum="16" FixPosFlag="FALSE" FuncName="wk_dma1_channel6_init" InstanceName="DMA1_Channel6" CodeSection="dma1_channel6_init" MainDoNotCallFlag="FALSE"/>
         <RankSub RankNum="17" FixPosFlag="FALSE" FuncName="wk_dma1_channel7_init" InstanceName="DMA1_Channel7" CodeSection="dma1_channel7_init" MainDoNotCallFlag="FALSE"/>

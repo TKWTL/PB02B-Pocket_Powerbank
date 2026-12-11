@@ -66,7 +66,7 @@ static volatile uint32_t lock_timeouts;
 
 int I2C_Lock(void)
 {
-    if (xSemaphoreTake(mutex_i2c_handle, pdMS_TO_TICKS(500)) != pdTRUE) {
+    if (xSemaphoreTake(mutex_i2c_handle, pdMS_TO_TICKS(100)) != pdTRUE) {
         taskENTER_CRITICAL();
         ++lock_timeouts;
         taskEXIT_CRITICAL();
@@ -90,9 +90,9 @@ void I2C_Unlock(void)
     taskEXIT_CRITICAL();
 }
 
-int I2C_LockOverdue(void)
+TaskHandle_t I2C_OverdueLockOwner(void)
 {
-    return lock_owner && xTaskGetTickCount() - lock_start > pdMS_TO_TICKS(500);
+    return xTaskGetTickCount() - lock_start > pdMS_TO_TICKS(250) ? lock_owner : NULL;
 }
 
 static int lines_idle(void)
@@ -107,11 +107,30 @@ static void half_period(void)
     for (unsigned i = 0; i < 750U; ++i) __NOP();
 }
 
-static void recover_bus(void)
+
+volatile uint32_t i2c_recover_success_count, i2c_recover_fail_count;
+volatile uint32_t i2c_bus_clear_count, i2c_scl_stuck_count, i2c_sda_stuck_count;
+
+static int release_scl(void)
+{
+    gpio_bits_set(GPIOB, GPIO_PINS_6);
+    for (unsigned i = 0; i < 200; ++i) {
+        half_period();
+        if (gpio_input_data_bit_read(GPIOB, GPIO_PINS_6)) {
+            half_period();
+            if (gpio_input_data_bit_read(GPIOB, GPIO_PINS_6)) return 1;
+        }
+    }
+    ++i2c_scl_stuck_count;
+    return 0;
+}
+
+static void recover_bus(unsigned reason, i2c_status_type error)
 {
     gpio_init_type pins;
     bus_state = BSP_I2C_RECOVERING;
     ++i2c_recover_count;
+    i2c_recover_reason = (reason << 16) | (uint16_t)error;
     NVIC_DisableIRQ(I2C1_EVT_IRQn);
     NVIC_DisableIRQ(I2C1_ERR_IRQn);
     i2c_enable(I2C1, FALSE);
@@ -122,21 +141,33 @@ static void recover_bus(void)
     pins.gpio_out_type = GPIO_OUTPUT_OPEN_DRAIN;
     gpio_init(GPIOB, &pins);
     half_period();
-    for (unsigned i = 0; i < 9 && gpio_input_data_bit_read(GPIOB, GPIO_PINS_6)
+    ++i2c_bus_clear_count;
+    int ok = release_scl();
+    for (unsigned i = 0; i < 9 && ok
                                && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7); ++i) {
         gpio_bits_reset(GPIOB, GPIO_PINS_6);
         half_period();
-        gpio_bits_set(GPIOB, GPIO_PINS_6);
-        half_period();
+        ok = release_scl();
     }
-    if (gpio_input_data_bit_read(GPIOB, GPIO_PINS_6) && gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
+    if (ok && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
+        ++i2c_sda_stuck_count;
+        ok = 0;
+    }
+    if (ok) {
         gpio_bits_reset(GPIOB, GPIO_PINS_6);
         gpio_bits_reset(GPIOB, GPIO_PINS_7);
         half_period();
-        gpio_bits_set(GPIOB, GPIO_PINS_6);
-        half_period();
+        ok = release_scl();
+        if (ok) {
+            gpio_bits_set(GPIOB, GPIO_PINS_7);
+            half_period();
+            if (!gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
+                ++i2c_sda_stuck_count;
+                ok = 0;
+            }
+        }
+        /* Release our SDA driver even if STOP could not be formed. */
         gpio_bits_set(GPIOB, GPIO_PINS_7);
-        half_period();
     }
     hi2c1.status = 0;
     hi2c1.error_code = I2C_OK;
@@ -146,7 +177,9 @@ static void recover_bus(void)
     NVIC_ClearPendingIRQ(I2C1_ERR_IRQn);
     NVIC_EnableIRQ(I2C1_EVT_IRQn);
     NVIC_EnableIRQ(I2C1_ERR_IRQn);
-    bus_state = lines_idle() ? BSP_I2C_IDLE : BSP_I2C_POISONED;
+    bus_state = ok && lines_idle() ? BSP_I2C_IDLE : BSP_I2C_POISONED;
+    if (bus_state == BSP_I2C_IDLE) ++i2c_recover_success_count;
+    else ++i2c_recover_fail_count;
     retry_tick = wk_timebase_get() + 1000U;
 }
 
@@ -161,10 +194,10 @@ void I2C_WatchdogService(void)
     }
     uint32_t now = wk_timebase_get();
     if (bus_state == BSP_I2C_POISONED) {
-        if ((int32_t)(now - retry_tick) >= 0) recover_bus();
+        if ((int32_t)(now - retry_tick) >= 0) recover_bus(BSP_I2C_RC_RETRY, I2C_OK);
     } else if (lines_idle()) last_idle = now;
     else if (now - last_idle >= 50U) {
-        recover_bus();
+        recover_bus(BSP_I2C_RC_IDLE_BUSY, I2C_OK);
         last_idle = now;
     }
     xSemaphoreGive(mutex_i2c_handle);
@@ -174,6 +207,8 @@ void I2C_WatchdogService(void)
 #define BSP_I2C_OP_MEM_WR  1U
 #define BSP_I2C_OP_RD      2U
 #define BSP_I2C_OP_WR      3U
+
+static void i2c_finish_transfer(i2c_handle_type *hi2c);
 
 static i2c_status_type i2c_exec(uint8_t kind, uint8_t addr, uint8_t reg,
                                 uint8_t *p_buf, uint16_t len)
@@ -199,7 +234,9 @@ static i2c_status_type i2c_exec(uint8_t kind, uint8_t addr, uint8_t reg,
         break;
     }
 
+    unsigned reason = BSP_I2C_RC_START_FAIL;
     if (rc == I2C_OK) {
+        reason = BSP_I2C_RC_TRANS_ERROR;
         uint32_t elapsed = wk_timebase_get() - transaction_start;
         if (elapsed < BSP_I2C_SESSION_TIMEOUT_MS)
             (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(BSP_I2C_SESSION_TIMEOUT_MS - elapsed));
@@ -221,12 +258,15 @@ static i2c_status_type i2c_exec(uint8_t kind, uint8_t addr, uint8_t reg,
             while (!lines_idle() && wk_timebase_get() - start < 10U)
                 vTaskDelay(1);
         }
-        i2c_flag_clear(I2C1, I2C_STOPF_FLAG | I2C_ACKFAIL_FLAG);
         if (!lines_idle()) {
-            i2c_recover_reason = rc;
-            recover_bus();
+            if (reason == BSP_I2C_RC_TRANS_ERROR && rc == I2C_ERR_TIMEOUT)
+                reason = BSP_I2C_RC_NOTIFY_TIMEOUT;
+            recover_bus(reason, rc);
             return rc;
         }
+        i2c_flag_clear(I2C1, I2C_BUSERR_FLAG | I2C_ARLOST_FLAG | I2C_OUF_FLAG |
+                             I2C_PECERR_FLAG | I2C_TMOUT_FLAG | I2C_ALERTF_FLAG);
+        i2c_finish_transfer(&hi2c1);
     }
     bus_state = BSP_I2C_IDLE;
     return rc;
@@ -251,17 +291,6 @@ i2c_status_type I2C_Receive(uint8_t addr, uint8_t* p_buf, uint16_t len){
 i2c_status_type I2C_RegRead(uint8_t addr, uint8_t reg, uint8_t* p_buf, uint16_t len){
     return i2c_exec(BSP_I2C_OP_MEM_RD, addr, reg, p_buf, len);
 }
-
-
-//确认地址存在函数
-uint8_t I2C_IsReady(uint8_t addr){
-    uint8_t probe = 0;
-    if (!I2C_Lock()) return 0;
-    uint8_t ready = I2C_Transmit(addr, &probe, 1U) == I2C_OK;
-    I2C_Unlock();
-    return ready;
-}
-
 
 
 /**
@@ -411,6 +440,13 @@ static void i2c_refresh_txdt_register(i2c_handle_type* hi2c)
   {
     hi2c->i2cx->sts_bit.tdbe = 1;
   }
+}
+
+static void i2c_finish_transfer(i2c_handle_type *hi2c)
+{
+    i2c_flag_clear(hi2c->i2cx, I2C_STOPF_FLAG | I2C_ACKFAIL_FLAG);
+    i2c_reset_ctrl2_register(hi2c);
+    i2c_refresh_txdt_register(hi2c);
 }
 
 /* Retained: i2c_memory_address_send */
@@ -743,20 +779,7 @@ static i2c_status_type i2c_master_irq_handler_int(i2c_handle_type* hi2c)
   }
   else if (i2c_flag_get(hi2c->i2cx, I2C_STOPF_FLAG) != RESET)
   {
-    /* clear stop flag */
-    i2c_flag_clear(hi2c->i2cx, I2C_STOPF_FLAG);
-
-    /* reset ctrl2 register */
-    i2c_reset_ctrl2_register(hi2c);
-
-    if (i2c_flag_get(hi2c->i2cx, I2C_ACKFAIL_FLAG) != RESET)
-    {
-      /* clear ackfail flag */
-      i2c_flag_clear(hi2c->i2cx, I2C_ACKFAIL_FLAG);
-    }
-
-    /* refresh tx dt register */
-    i2c_refresh_txdt_register(hi2c);
+    i2c_finish_transfer(hi2c);
 
     /* disable interrupts */
     i2c_interrupt_enable(hi2c->i2cx, I2C_ERR_INT | I2C_TDC_INT | I2C_STOP_INT | I2C_ACKFIAL_INT | I2C_TD_INT | I2C_RD_INT, FALSE);

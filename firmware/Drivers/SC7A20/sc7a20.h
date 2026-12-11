@@ -66,7 +66,7 @@ extern "C" {
     #define SC7A20_RET          void
     #define SC7A20_NOARG        void
     #define SC7A20_ARGS(...)    __VA_ARGS__
-    #define SC7A20_EXEC(cond)   cond
+    #define SC7A20_EXEC(cond)   do { register_status = (cond); if (register_status != I2C_OK) SC7A20_MARK_OFFLINE_ON_I2C_FAIL(); } while (0)
     #define SC7A20_UNTIL(cond)  {}
     #define SC7A20_SPAWN_NOARG(func)\
                                 func()
@@ -384,6 +384,9 @@ SC7A20_RET SC7A20_ByteModify(SC7A20_ARGS(uint8_t reg, uint8_t mask, uint8_t data
 
 //加速度数据操作
 SC7A20_RET SC7A20_AccelLoad(SC7A20_NOARG);    //读取三轴原始数据镜像（0x28~0x2D共6字节）
+uint32_t SC7A20_AccelReadSequence(void);
+uint32_t SC7A20_TempReadSequence(void);
+uint8_t SC7A20_GetODR(void);
 int16_t SC7A20_ReadX(void);                    //读取X轴原始数据
 int16_t SC7A20_ReadY(void);                    //读取Y轴原始数据
 int16_t SC7A20_ReadZ(void);                    //读取Z轴原始数据

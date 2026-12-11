@@ -43,6 +43,11 @@ void sw6306_task(void *pvParameters)
     uint8_t dbg_idx = 0U;
     TickType_t sample = xTaskGetTickCount(), retry = sample, status = sample;
 
+    TickType_t sw6306_wake_settle_deadline = 0;
+    uint8_t was_gated = 0, settling = 0;
+    uint32_t serviced_generation = 0, adc_before_wake = 0;
+    uint8_t need_bus_sample = 1;
+
     /* 算法层持有Load相位、容量1s分频和业务状态；任务只提供100ms调度节拍。 */
     command_event = xSemaphoreCreateBinaryStatic(&command_storage);
     SW6306_AlgoInit();
@@ -52,18 +57,35 @@ void sw6306_task(void *pvParameters)
         (void)xSemaphoreTake(command_event, pdMS_TO_TICKS(10));
         Watchdog_StartService(WD_SW);
         if (pm_worker_gated(PM_SW)) {
+            was_gated = 1;
             sample = retry = status = xTaskGetTickCount();
             continue;
         }
         uint32_t gen = pm_refresh_pending(PM_SW);
-        if (SW6306_IsInitialized() && app_due(&sample, pdMS_TO_TICKS(100))) {
-            SW6306_AlgoLoadStep();
-            SW6306_AlgoService100ms();
+        if (was_gated) {
+            was_gated = 0;
+            settling = 1;
+            sw6306_wake_settle_deadline = xTaskGetTickCount() + pdMS_TO_TICKS(100);
+            serviced_generation = 0;
+            need_bus_sample = 1;
+            adc_before_wake = SW6306_BusADCSequence();
         }
+        if (settling && (int32_t)(xTaskGetTickCount() - sw6306_wake_settle_deadline) >= 0)
+            settling = 0;
+        if (settling && gen && gen != serviced_generation && SW6306_IsInitialized()) {
+            SW6306_StatusLoad();
+            SW6306_PortStatusLoad();
+            serviced_generation = gen;
+        }
+        uint8_t periodic = SW6306_IsInitialized() && app_due(&sample, pdMS_TO_TICKS(100));
+        if (periodic) SW6306_AlgoLoadStep(!settling);
+        if (need_bus_sample && SW6306_BusADCSequence() != adc_before_wake) need_bus_sample = 0;
+        SW6306_AlgoService(periodic, !settling && !need_bus_sample);
         SW6306_AlgoProcessCommands();
         if (!SW6306_IsInitialized() && app_due(&retry, pdMS_TO_TICKS(1000))) {
             USART_Printf("[SW6306] Re-Inited.\n");
             SW6306_AlgoInvalidateDischargeSession();
+            Watchdog_EnterInit(WD_SW);
             SW6306_ForceOff();
             SW6306_Init();
             /* 关闭外部系统电流补算（0xA4 EXTSYS 区）。
@@ -78,14 +100,16 @@ void sw6306_task(void *pvParameters)
             if (SW6306_IsInitialized()) {
                 SW6306_AlgoOnDriverReinitialized();
             }
+            Watchdog_LeaveInit(WD_SW);
         }
 
-        if (gen) {
-            if (!pm_api_wake_data_ready()) vTaskDelay(pdMS_TO_TICKS(100));
+        if (gen && !settling) {
+            uint32_t adc_seq = SW6306_BusADCSequence();
             uint32_t seq = SW6306_StatusReadSequence();
             uint32_t ports = SW6306_PortReadSequence();
             if (SW6306_IsInitialized()) SW6306_AlgoLoadAll();
-            pm_refresh_done(PM_SW, gen, SW6306_StatusReadSequence() != seq &&
+            pm_refresh_done(PM_SW, gen, SW6306_BusADCSequence() != adc_seq &&
+                            SW6306_StatusReadSequence() != seq &&
                             SW6306_PortReadSequence() != ports && SW6306_IsInitialized() &&
                             SW6306_CapacityLoadOK());
         }

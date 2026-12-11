@@ -1318,6 +1318,7 @@ typedef enum {
 
 //ADC数据相关操作
 SW6306_RET SW6306_ADCLoad(SW6306_NOARG);      //读取全部ADC数据并更新镜像寄存器
+uint32_t SW6306_BusADCSequence(void);
 uint16_t SW6306_ReadVBUS(void);                 //读取BUS电压
 uint16_t SW6306_ReadIBUS(void);                 //读取BUS电流
 uint16_t SW6306_ReadVBAT(void);                 //读取BAT电压

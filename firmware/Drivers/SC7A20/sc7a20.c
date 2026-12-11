@@ -22,6 +22,13 @@ static struct SC7A20_StatusTypedef SC7A20_Status;//SC7A20状态全局变量
 /* 三轴校准都作用在右对齐后的有效原始码上：
  *   axis_mg = (axis_raw - zero_raw) * slope_mg_per_lsb
  * 默认配置为 ±2g / HR，因此名义斜率均为 1mg/LSB。 */
+static uint32_t accel_sequence, temp_sequence;
+static i2c_status_type register_status = I2C_OK;
+
+uint32_t SC7A20_AccelReadSequence(void) { return accel_sequence; }
+uint32_t SC7A20_TempReadSequence(void) { return temp_sequence; }
+uint8_t SC7A20_GetODR(void) { return SC7A20_Status.ctrl1 & SC7A20_CTRL1_ODR_MSK; }
+
 static int16_t s_x_zero_raw = 0;
 static int16_t s_y_zero_raw = 0;
 static int16_t s_z_zero_raw = 0;
@@ -150,6 +157,9 @@ SC7A20_RET SC7A20_ByteModify(SC7A20_ARGS(uint8_t reg, uint8_t mask, uint8_t data
 {
     SC7A20_FUNC_BEGIN;
     SC7A20_SPAWN_ARGS(SC7A20_ByteRead, reg, SC7A20_Status.sendbuf);
+#ifndef SC7A20_USE_PROTOTHREAD
+    if (register_status != I2C_OK) return;
+#endif
     SC7A20_Status.sendbuf[0] = (SC7A20_Status.sendbuf[0] & (~mask)) | (data & mask);
     SC7A20_SPAWN_ARGS(SC7A20_ByteWrite, reg, SC7A20_Status.sendbuf[0]);
     SC7A20_FUNC_END;
@@ -178,6 +188,7 @@ SC7A20_RET SC7A20_AccelLoad(SC7A20_NOARG)
     SC7A20_Status.x = (int16_t)(((uint16_t)t[1] << 8) | t[0]);
     SC7A20_Status.y = (int16_t)(((uint16_t)t[3] << 8) | t[2]);
     SC7A20_Status.z = (int16_t)(((uint16_t)t[5] << 8) | t[4]);
+    ++accel_sequence;
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -272,6 +283,7 @@ SC7A20_RET SC7A20_TempLoad(SC7A20_NOARG)
         SC7A20_FUNC_END;
     }
     SC7A20_Status.temp = (int16_t)(((uint16_t)t[1] << 8) | t[0]);
+    ++temp_sequence;
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -331,7 +343,8 @@ SC7A20_RET SC7A20_SetODR(SC7A20_ARGS(uint8_t odr))//设置输出数据率
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL1, SC7A20_CTRL1_ODR_MSK, odr & SC7A20_CTRL1_ODR_MSK);
-    SC7A20_Status.ctrl1 = (SC7A20_Status.ctrl1 & ~SC7A20_CTRL1_ODR_MSK) | (odr & SC7A20_CTRL1_ODR_MSK);
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl1 = (SC7A20_Status.ctrl1 & ~SC7A20_CTRL1_ODR_MSK) | (odr & SC7A20_CTRL1_ODR_MSK);
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -341,7 +354,8 @@ SC7A20_RET SC7A20_SetFullScale(SC7A20_ARGS(uint8_t fs))//设置量程
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL4, SC7A20_CTRL4_FS_MSK, fs & SC7A20_CTRL4_FS_MSK);
-    SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_FS_MSK) | (fs & SC7A20_CTRL4_FS_MSK);
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_FS_MSK) | (fs & SC7A20_CTRL4_FS_MSK);
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -351,7 +365,8 @@ SC7A20_RET SC7A20_SetPowerMode(SC7A20_ARGS(uint8_t lpen))//设置低功耗模式
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL1, SC7A20_CTRL1_LPEN, lpen ? SC7A20_CTRL1_LPEN : 0x00U);
-    SC7A20_Status.ctrl1 = (SC7A20_Status.ctrl1 & ~SC7A20_CTRL1_LPEN) | (lpen ? SC7A20_CTRL1_LPEN : 0x00U);
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl1 = (SC7A20_Status.ctrl1 & ~SC7A20_CTRL1_LPEN) | (lpen ? SC7A20_CTRL1_LPEN : 0x00U);
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -361,7 +376,8 @@ SC7A20_RET SC7A20_EnableAxis(SC7A20_ARGS(uint8_t axis))//设置轴使能
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL1, SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN, axis & (SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN));
-    SC7A20_Status.ctrl1 = (SC7A20_Status.ctrl1 & ~(SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN)) | (axis & (SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN));
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl1 = (SC7A20_Status.ctrl1 & ~(SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN)) | (axis & (SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN));
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -371,7 +387,8 @@ SC7A20_RET SC7A20_BDUSet(SC7A20_ARGS(uint8_t enable))//块数据更新使能
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL4, SC7A20_CTRL4_BDU, enable ? SC7A20_CTRL4_BDU : 0x00U);
-    SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_BDU) | (enable ? SC7A20_CTRL4_BDU : 0x00U);
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_BDU) | (enable ? SC7A20_CTRL4_BDU : 0x00U);
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -381,7 +398,8 @@ SC7A20_RET SC7A20_HighResSet(SC7A20_ARGS(uint8_t enable))//高精度输出使能
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL4, SC7A20_CTRL4_HR, enable ? SC7A20_CTRL4_HR : 0x00U);
-    SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_HR) | (enable ? SC7A20_CTRL4_HR : 0x00U);
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_HR) | (enable ? SC7A20_CTRL4_HR : 0x00U);
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -492,7 +510,8 @@ SC7A20_RET SC7A20_SelfTest(SC7A20_ARGS(uint8_t st))//设置自测试模式
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
     SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL4, SC7A20_CTRL4_ST_MSK, st & SC7A20_CTRL4_ST_MSK);
-    SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_ST_MSK) | (st & SC7A20_CTRL4_ST_MSK);
+    if (register_status == I2C_OK)
+        SC7A20_Status.ctrl4 = (SC7A20_Status.ctrl4 & ~SC7A20_CTRL4_ST_MSK) | (st & SC7A20_CTRL4_ST_MSK);
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }
@@ -529,28 +548,33 @@ SC7A20_RET SC7A20_Init(SC7A20_NOARG)
 {
     SC7A20_FUNC_BEGIN;
     SC7A20_MUTEX_TAKE;
+    SC7A20_Status.initialized = 0;
     //读取WHO_AM_I校验芯片在线（应为0x11）
     SC7A20_SPAWN_ARGS(SC7A20_ByteRead, SC7A20_STRG_WHO_AM_I, SC7A20_Status.sendbuf);
-    if(SC7A20_Status.sendbuf[0] == SC7A20_WHO_AM_I_VALUE)
+    if(register_status == I2C_OK && SC7A20_Status.sendbuf[0] == SC7A20_WHO_AM_I_VALUE)
     {
         //① 修正INT极性：H_LACTIVE=1（低有效），无事件时INT1输出高电平。
         //   上电默认H_LACTIVE=0（高有效）且INT1推挽输出，无事件时主动拉低，
         //   与SW6306 IRQ共用EXINT8(GPIOB8)时会掩盖SW6306的低电平唤醒脉冲。
         SC7A20_SPAWN_ARGS(SC7A20_ByteModify, SC7A20_CTRG_CTRL6, SC7A20_CTRL6_H_LACTIVE, SC7A20_CTRL6_H_LACTIVE);
-        SC7A20_Status.ctrl6 = SC7A20_CTRL6_H_LACTIVE;
+        if (register_status != I2C_OK) goto done;
         //控制寄存器4：BDU + 量程 + 高精度（其余位保持默认）
         SC7A20_SPAWN_ARGS(SC7A20_ByteWrite, SC7A20_CTRG_CTRL4,
                           (SC7A20_DEFAULT_BDU ? SC7A20_CTRL4_BDU : 0x00U) |
                           (SC7A20_DEFAULT_FULLSCALE & SC7A20_CTRL4_FS_MSK) |
                           (SC7A20_DEFAULT_HIGHRES ? SC7A20_CTRL4_HR : 0x00U));
+        if (register_status != I2C_OK) goto done;
         /* Experimental temperature ADC enable. This register is listed in
          * SC7A20 v0.4 but bit7/6 assignment is not documented there;
          * 0xC0 is LIS2DH-compatible and MUST be verified on this board. */
         SC7A20_SPAWN_ARGS(SC7A20_ByteWrite, SC7A20_CTRG_TEMP_CFG, 0xC0U);
+        if (register_status != I2C_OK) goto done;
         //控制寄存器1：ODR（默认25Hz，应用层5Hz读取姿态）+ 轴使能
         SC7A20_SPAWN_ARGS(SC7A20_ByteWrite, SC7A20_CTRG_CTRL1,
                           (SC7A20_DEFAULT_ODR & SC7A20_CTRL1_ODR_MSK) |
                           (SC7A20_DEFAULT_AXIS_EN & (SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN)));
+        if (register_status != I2C_OK) goto done;
+        SC7A20_Status.ctrl6 = SC7A20_CTRL6_H_LACTIVE;
         //保存设置存档
         SC7A20_Status.ctrl4 = (SC7A20_DEFAULT_BDU ? SC7A20_CTRL4_BDU : 0x00U) | (SC7A20_DEFAULT_FULLSCALE & SC7A20_CTRL4_FS_MSK) | (SC7A20_DEFAULT_HIGHRES ? SC7A20_CTRL4_HR : 0x00U);
         SC7A20_Status.ctrl1 = (SC7A20_DEFAULT_ODR & SC7A20_CTRL1_ODR_MSK) | (SC7A20_DEFAULT_AXIS_EN & (SC7A20_CTRL1_ZEN|SC7A20_CTRL1_YEN|SC7A20_CTRL1_XEN));
@@ -559,6 +583,7 @@ SC7A20_RET SC7A20_Init(SC7A20_NOARG)
         SC7A20_Status.motion_state = SC7A20_MOTION_STATE_UNKNOWN;
         SC7A20_Status.initialized = 1;
     }
+done:
     SC7A20_MUTEX_GIVE;
     SC7A20_FUNC_END;
 }

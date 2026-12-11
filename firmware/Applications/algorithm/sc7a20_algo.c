@@ -100,8 +100,9 @@ void SC7A20_AlgoLoadSample(void)
 {
     if (!SC7A20_IsInitialized()) return;
 
+    uint32_t previous = SC7A20_AccelReadSequence();
     SC7A20_AccelLoad();
-    if (!SC7A20_IsInitialized()) return;
+    if (previous == SC7A20_AccelReadSequence()) return;
     {
         float x = SC7A20_ReadX_mg();
         if (s_leveler_active) {

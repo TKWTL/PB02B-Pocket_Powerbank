@@ -3,10 +3,11 @@
 #include "wk_system.h"
 
 typedef struct {
-    uint32_t last, count, max_interval, misses, stack_free, started, max_service;
+    uint32_t last, count, max_interval, misses, stack_free, started, max_service, init_start;
+    uint8_t initializing;
 } worker_stats_t;
 static volatile worker_stats_t stats[WD_COUNT];
-static uint32_t startup, pm_transition, ui_last_blocked;
+static uint32_t startup, pm_transition;
 static uint8_t pm_extended, pm_owner, failed;
 static uint32_t last_clock, last_clock_tick;
 static struct {
@@ -53,18 +54,35 @@ void Watchdog_Report(wd_task_t task)
     if (task == WD_PM) pm_extended = 0U;
 }
 
+void Watchdog_EnterInit(wd_task_t task)
+{
+    if (!stats[task].initializing) {
+        stats[task].init_start = xTaskGetTickCount();
+        stats[task].initializing = 1;
+    }
+}
+
+void Watchdog_LeaveInit(wd_task_t task)
+{
+    uint32_t now = xTaskGetTickCount();
+    if (now - stats[task].init_start > pdMS_TO_TICKS(1500)) {
+        taskENTER_CRITICAL();
+        trace.expired |= 1U << task;
+        failed = 1;
+        taskEXIT_CRITICAL();
+    }
+    stats[task].last = now;
+    stats[task].initializing = 0;
+}
+
 static uint32_t expired_workers(void)
 {
     uint32_t now = xTaskGetTickCount(), expired = 0;
     for (unsigned i = 0; i < WD_COUNT; ++i) {
-        if (i == WD_UI && pm_api_ui_should_block()) {
-            ui_last_blocked = now;
-            continue;
-        }
         uint32_t limit = i == WD_BUTTON ? 100U : 500U;
         uint32_t last = stats[i].last;
         if (!stats[i].count) { last = startup; limit = 3000U; }
-        if (i == WD_UI && now - ui_last_blocked < now - last) last = ui_last_blocked;
+        if (stats[i].initializing) { last = stats[i].init_start; limit = 1500U; }
         if (i == WD_PM && pm_extended) { last = pm_transition; limit = 3000U; }
         if (now - last > limit) expired |= 1U << i;
     }
@@ -77,7 +95,11 @@ static int healthy(void)
     uint32_t now = xTaskGetTickCount(), clock = wk_timebase_get();
     if (clock != last_clock) { last_clock = clock; last_clock_tick = now; }
     if (now - last_clock_tick > 20U) bad |= 1U << 8;
-    if (I2C_LockOverdue()) bad |= 1U << 9;
+    TaskHandle_t owner = I2C_OverdueLockOwner();
+    if (owner && !(owner == SW6306_Task_handle && stats[WD_SW].initializing) &&
+        !(owner == Sensor_Task_handle && stats[WD_SENSOR].initializing) &&
+        !(owner == Load_Task_handle && stats[WD_LOAD].initializing) &&
+        !(owner == Powerdown_Task_handle && pm_extended)) bad |= 1U << 9;
     if (bad) { trace.expired |= bad; failed = 1; }
     trace.bus = I2C_GetBusState();
     trace.tick = now;

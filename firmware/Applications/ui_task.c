@@ -448,6 +448,8 @@ void ui_task(void *pvParameters)
          * 把 LCD 自己的时序完全掩盖掉。数据新鲜度不再参与阻塞（见 pm_api_ui_should_block）。 */
         uint8_t woke = 0;
         while (pm_worker_gated(PM_UI) || pm_api_ui_should_block()) {
+            Watchdog_Report(WD_UI);
+            Watchdog_StartService(WD_UI);
             vTaskDelay(pdMS_TO_TICKS(5));
             woke = 1;
         }

@@ -29,7 +29,7 @@ void I2C_Suspend(void);
 void I2C_Resume(void);
 int I2C_Lock(void);
 void I2C_Unlock(void);
-int I2C_LockOverdue(void);
+TaskHandle_t I2C_OverdueLockOwner(void);
 void I2C_WatchdogService(void);
 bsp_i2c_state_t I2C_GetBusState(void);
 extern i2c_handle_type hi2c1;
@@ -96,6 +96,11 @@ extern volatile uint32_t i2c_last_error;
 #define BSP_I2C_RC_NOTIFY_TIMEOUT  2U   /* 等完成通知超时：细节为 0 */
 #define BSP_I2C_RC_TRANS_ERROR     3U   /* 通知到达但事务状态异常：细节为库错误码（INTERRUPT/TDC/ACKFAIL…） */
 
+#define BSP_I2C_RC_IDLE_BUSY       4U
+#define BSP_I2C_RC_RETRY           5U
+extern volatile uint32_t i2c_recover_success_count, i2c_recover_fail_count;
+extern volatile uint32_t i2c_bus_clear_count, i2c_scl_stuck_count, i2c_sda_stuck_count;
+
 void i2c_fault_capture(void);   //I2C 错误中断入口调用：抓取原始故障现场（粘滞）
 
 /* 事务入口：整笔事务失败后自动恢复总线并重试，最多 BSP_I2C_ATTEMPTS 次。
@@ -105,7 +110,6 @@ i2c_status_type I2C_Transmit(uint8_t addr, uint8_t* p_buf, uint16_t len);  //发
 i2c_status_type I2C_RegWrite(uint8_t addr, uint8_t reg, uint8_t* p_buf, uint16_t len);//带寄存器设置的发送函数
 i2c_status_type I2C_Receive(uint8_t addr, uint8_t* p_buf, uint16_t len);   //读取函数
 i2c_status_type I2C_RegRead(uint8_t addr, uint8_t reg, uint8_t* p_buf, uint16_t len);//带寄存器设置的读取函数
-uint8_t I2C_IsReady(uint8_t addr);  //确认地址存在函数
 
 #ifdef __cplusplus
 }

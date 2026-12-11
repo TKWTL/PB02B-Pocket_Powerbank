@@ -338,17 +338,17 @@ static void sw6306_fault_poll(void)
 static uint8_t s_load_phase;
 static uint8_t s_capacity_cycle;
 
-void SW6306_AlgoLoadStep(void)
+void SW6306_AlgoLoadStep(uint8_t adc_ready)
 {
     if (!SW6306_IsInitialized()) return;
 
     switch (s_load_phase) {
     case 0U:
-        SW6306_ADCLoad();
+        if (adc_ready) SW6306_ADCLoad();
         break;
     case 1U:
         SW6306_StatusLoad();
-        SW6306_NTCTempLoad();
+        if (adc_ready) SW6306_NTCTempLoad();
         break;
     case 2U:
         SW6306_PortStatusLoad();
@@ -589,7 +589,7 @@ static void sw6306_auto_off_tick(uint32_t now)
     }
 }
 
-void SW6306_AlgoService100ms(void)
+void SW6306_AlgoService(uint8_t periodic, uint8_t adc_ready)
 {
     uint8_t toggle;
     sw6306_special_mode_t next;
@@ -597,13 +597,14 @@ void SW6306_AlgoService100ms(void)
 
     if (!SW6306_IsInitialized()) return;
 
-    sw6306_fault_poll();
+    if (periodic) sw6306_fault_poll();
 
     taskENTER_CRITICAL();
     toggle = s_special_toggle_req;
     s_special_toggle_req = 0U;
     taskEXIT_CRITICAL();
 
+    if (!periodic && !toggle) return;
     next = s_special_mode;
     if (toggle != 0U) {
         next = (next != SW6306_SPECIAL_NONE) ? SW6306_SPECIAL_NONE :
@@ -614,7 +615,7 @@ void SW6306_AlgoService100ms(void)
     } else if (next == SW6306_SPECIAL_LOW_CURRENT) {
         if (SW6306_IsCharging()) {
             next = SW6306_SPECIAL_NONE;
-        } else {
+        } else if (adc_ready) {
             if (SW6306_ReadIBUS() > SW6306_LowCurrentThreshold_mA) s_last_high_load_tick = now;
             if ((uint32_t)(now - s_last_high_load_tick) >=
                 pdMS_TO_TICKS(SW6306_LOW_CURRENT_TIMEOUT_MS)) {
@@ -635,7 +636,7 @@ void SW6306_AlgoService100ms(void)
         s_slow_stop_count = 0U;
         s_last_high_load_tick = now;
     }
-    sw6306_auto_off_tick(now);
+    if (periodic && adc_ready) sw6306_auto_off_tick(now);
 }
 
 sw6306_special_mode_t SW6306_AlgoGetSpecialMode(void)

@@ -8,7 +8,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "wk_system.h"
-#include "at32f423_wk_config.h"   /* wk_adc1_init()：唤醒后重新使能并校准 ADC1 */
+#include "at32f423_wk_config.h"
 #include "pm_api.h"           /* pm_api_lcd_blank_set()：显示输出门闩 */
 
 /* AT32F423 MCU为一个PM设备：进低功耗是独立的“执行阶段”而非普通
@@ -133,22 +133,7 @@ static void pm_at32_deepsleep(void *ctx)
 
     /* ⑦ 关闭未用外设时钟：DeepSleep 期间 CPU 停，外设时钟仅增加静态功耗。
        保留 GPIOA/B/F（EXINT 唤醒需要）与 PWC/SCFG，唤醒后再恢复。 */
-    /* ⑦ 睡前关闭片内 ADC1（实测最大单项：约 260µA 面板电流）
-     * 为什么必须手动关：main() 里的 wk_adc1_init() 打开了 ADC1，并同时使能了
-     * 「内部温度传感器 + VREFINT 缓冲」(ADCCOM.itsrven)。这两样在 DeepSleep 期间
-     * 仍然耗电，而只关 ADC1 时钟是抓不到它们的。
-     * 这里三步一起做：itsrven=0 → ADEN=0 → 关 ADC1 时钟（下面时钟列表）。
-     * 唤醒侧见 pm_at32_deepsleep() 结尾的 wk_adc1_init()：重新使能并重新校准。 */
-    crm_periph_clock_enable(CRM_ADC1_PERIPH_CLOCK, TRUE);   /* 先开时钟，保证下面两笔寄存器写入生效 */
-    {
-        adc_common_config_type adc_common_off;
-
-        adc_common_default_para_init(&adc_common_off);
-        adc_common_off.div = ADC_HCLK_DIV_15;          /* 与 wk_adc1_init 的分频一致 */
-        adc_common_off.tempervintrv_state = FALSE;     /* 关内部温度传感器/VREFINT 缓冲 */
-        adc_common_config(&adc_common_off);
-    }
-    adc_enable(ADC1, FALSE);
+    /* Load task has acknowledged the gate after completing ADC power-down. */
     crm_periph_clock_enable(CRM_DMA1_PERIPH_CLOCK, FALSE);
     crm_periph_clock_enable(CRM_TMR1_PERIPH_CLOCK, FALSE);
     crm_periph_clock_enable(CRM_ADC1_PERIPH_CLOCK, FALSE);

@@ -67,14 +67,14 @@ void SW6306_AlgoInit(void);
 /* SW6306_task只负责周期调度；具体Load分组与周期由algo持有。
  * Step: 100ms调用一次，ADC/Status/Port/Power约500ms一轮，Capacity约1s一轮。
  * All: 唤醒预取等场景强制刷新全部镜像。 */
-void SW6306_AlgoLoadStep(void);
+void SW6306_AlgoLoadStep(uint8_t adc_ready);
 void SW6306_AlgoLoadAll(void);
 
 /* 由容量Load路径在获得fresh Capacity镜像后调用。 */
 void SW6306_AlgoUpdate(void);
 void SW6306_TaskRequestService(void);
 void SW6306_AlgoProcessCommands(void);
-void SW6306_AlgoService100ms(void);
+void SW6306_AlgoService(uint8_t periodic, uint8_t adc_ready);
 void SW6306_AlgoInvalidateDischargeSession(void);
 
 /* Latest fault + count only (RAM); no history browsing, RTC or NVM. */

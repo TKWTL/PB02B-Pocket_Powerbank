@@ -175,9 +175,6 @@ int main(void)
   /* init gpio function. */
   wk_gpio_config();
 
-  /* init adc1 function. */
-  wk_adc1_init();
-
   /* init dma1 channel1 */
   wk_dma1_channel1_init();
   /* config dma channel transfer parameter */
@@ -233,6 +230,8 @@ int main(void)
   wk_wwdt_init();
 
   /* add user code begin 2 */
+  /* Workbench may enable the ADC clock even with MainDoNotCallFlag set. */
+  crm_periph_clock_enable(CRM_ADC1_PERIPH_CLOCK, FALSE);
     //上电 banner：复位原因 + 崩溃现场 + 项目/固件/硬件信息（USART1 已初始化）
     boot_print_banner();
   /* add user code end 2 */

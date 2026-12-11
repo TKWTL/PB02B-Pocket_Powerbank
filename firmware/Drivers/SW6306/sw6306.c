@@ -15,7 +15,7 @@ typedef enum { SW_PAGE_UNKNOWN, SW_PAGE_LOW, SW_PAGE_HIGH } sw6306_page_t;
 static sw6306_page_t s_page;
 static uint8_t s_i2c_fail_groups;
 /* 每次StatusLoad完整读成功才递增；SW6306任务靠序号排除旧镜像。 */
-static uint32_t s_status_read_seq;
+static uint32_t s_status_read_seq, s_bus_adc_seq;
 static void sw6306_i2c_failed(void)
 {
     if (s_i2c_fail_groups < SW6306_I2C_FAILURE_LIMIT) ++s_i2c_fail_groups;
@@ -177,6 +177,7 @@ SW6306_RET SW6306_ADCLoad(SW6306_NOARG)
     /* 原始码 → 工程量（8mV / 4mA / 7mV / 5mA 每 LSB；电池端感测电阻校准在 ReadIBAT 里做） */
     if(adc[0].ok) SW6306_Status.vbus  = (uint16_t)(adc[0].raw << 3);//转换BUS电压
     if(adc[1].ok) SW6306_Status.ibus  = (uint16_t)(adc[1].raw << 2);//转换BUS电流
+    if (adc[0].ok && adc[1].ok) ++s_bus_adc_seq;
     if(adc[2].ok) SW6306_Status.vbat  = (uint16_t)(adc[2].raw *  7);//转换BAT电压
     if(adc[3].ok) SW6306_Status.ibat  = (uint16_t)(adc[3].raw *  5);//转换BAT电流
     if(adc[4].ok) SW6306_Status.tntc  = adc[4].raw;
@@ -191,6 +192,8 @@ SW6306_RET SW6306_ADCLoad(SW6306_NOARG)
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
 }
+uint32_t SW6306_BusADCSequence(void) { return s_bus_adc_seq; }
+
 uint16_t SW6306_ReadVBUS(void)//读取BUS电压
 {
     return SW6306_Status.vbus;
@@ -778,7 +781,10 @@ failed:
 uint8_t SW6306_WakeAndUnlock(void)
 {
     uint8_t ok;
-    if (!I2C_Lock()) return 0U;
+    if (!I2C_Lock()) {
+        SW6306_Status.initialized = 0U;
+        return 0U;
+    }
     ok = sw6306_wake_unlock_locked();
     if (!ok) SW6306_Status.initialized = 0U;
     I2C_Unlock();
