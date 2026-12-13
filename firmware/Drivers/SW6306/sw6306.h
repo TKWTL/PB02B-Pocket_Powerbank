@@ -1410,6 +1410,7 @@ SW6306_RET SW6306_PPSBroadcast(SW6306_NOARG);   //手动触发 PD/PPS 电流能�
 SW6306_RET SW6306_UFCSBroadcast(SW6306_NOARG);  //手动触发 UFCS 电流能力播发（Source Capability 重播）
 //容量与库仑计相关操作
 SW6306_RET SW6306_CapacityLoad(SW6306_NOARG); //更新容量与库仑计镜像寄存器(0x86~0x8A,0x99,0xA2)
+uint32_t SW6306_CapacityReadSequence(void);
 uint8_t SW6306_CapacityLoadOK(void);            //最近一次 CapacityLoad 全部读成功
 uint8_t SW6306_ReadCapacity(void);              //读取SW6306显示电量
 float SW6306_ReadMaxEnergy_mWh(void);           //读取库仑计最大能量（单位：mWh）

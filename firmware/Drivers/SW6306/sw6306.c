@@ -26,6 +26,7 @@ static void sw6306_i2c_failed(void)
 }
 static void sw6306_i2c_succeeded(void) { s_i2c_fail_groups = 0U; }
 
+static volatile uint32_t s_capacity_read_seq;
 static volatile uint32_t s_port_read_seq; /* 每次PortStatus完整成功读取递增 */
 static volatile uint8_t s_external_port_mask; /* bit0=C1, bit1=A1; 不含内部A2 */
 static uint8_t s_pomax_target = SW6306_OUTPUT_POWER_MAX;   // 运行时最大输出功率目标（W），Init 写入、可由 SetMaxOutputPower 修改
@@ -677,10 +678,16 @@ SW6306_RET SW6306_CapacityLoad(SW6306_NOARG)//更新容量与库仑计镜像寄�
         SW6306_Status.maxcap     = (uint16_t)(((uint16_t)(t[3] & 0x0FU) << 8) | t[2]);
         SW6306_Status.presentcap = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16);
         SW6306_Status.capacity_load_ok = 1U;
+        ++s_capacity_read_seq;
     }
 
     SW6306_MUTEX_GIVE;
     SW6306_FUNC_END;
+}
+
+uint32_t SW6306_CapacityReadSequence(void)
+{
+    return s_capacity_read_seq;
 }
 
 uint8_t SW6306_CapacityLoadOK(void)

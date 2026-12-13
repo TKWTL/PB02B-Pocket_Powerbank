@@ -101,7 +101,8 @@ static uint32_t s_eta_power_mw;                             /* 平滑后的功�
 static uint32_t s_eta_bat_seconds = MAIN_ETA_INVALID;      /* 电池侧独立 ETA，秒 */
 static uint32_t s_eta_bat_stamp;                           /* 电池ETA采样时刻，ms */
 static uint32_t s_eta_seconds = MAIN_ETA_INVALID;          /* 显示ETA，秒 */
-static uint8_t s_eta_mode, s_eta_age, s_eta_refresh;        /* 方向 / 稳定计数 / 刷新分频 */
+static uint32_t s_eta_capacity_seq;
+static uint8_t s_eta_mode;
 
 /* 协议名缩写：仅用于主界面显示，驱动层的全名一律不动。
  * 注意 SW6306_ReadProtocol() 可能返回 NULL，所以第一行必须同时判空指针。
@@ -168,7 +169,7 @@ static void update_ports(void)
 
 /* ---------- ETA：电池估算与小电流倒计时取最小 ----------
  * 分离电池 ETA 的估计基准和当前显示值，避免小电流倒计时覆盖电池估算。
- * 电池 ETA 每 10s 更新一次，期间依靠 LVGL 毫秒 tick 递减显示秒数。 */
+ * 本地毫秒计时，稳定 5s 后首次估算，之后每隔至少 10s 用新容量校准。 */
 static void update_eta(uint32_t bat_uw)
 {
     /* WLED独占且已确认假A2时，SW6306的放电标志可能仍为0。
@@ -179,14 +180,13 @@ static void update_eta(uint32_t bat_uw)
     uint32_t power_mw = (bat_uw + 500U) / 1000U;
     uint32_t now = lv_tick_get(), best = MAIN_ETA_INVALID;
 
-    if (mode == 0U || power_mw < 200U) {
-        s_eta_mode = mode;
-        s_eta_age = s_eta_refresh = 0U;
-        s_eta_bat_seconds = MAIN_ETA_INVALID;
-    } else if (mode != s_eta_mode) {
-        s_eta_mode = mode;
+    uint32_t seq = SW6306_CapacityReadSequence();
+    uint32_t elapsed_ms = now - s_eta_bat_stamp;
+    if (mode == 0U || power_mw < 200U || mode != s_eta_mode) {
+        s_eta_mode = power_mw < 200U ? 0U : mode;
         s_eta_power_mw = power_mw;
-        s_eta_age = s_eta_refresh = 0U;
+        s_eta_bat_stamp = now;
+        s_eta_capacity_seq = seq;
         s_eta_bat_seconds = MAIN_ETA_INVALID;
     } else {
         if (power_mw > s_eta_power_mw)
@@ -194,28 +194,27 @@ static void update_eta(uint32_t bat_uw)
         else
             s_eta_power_mw -= (s_eta_power_mw - power_mw + 7U) / 8U;
 
-        if (s_eta_age < 10U) ++s_eta_age;     /* 状态稳定5s后首次估计 */
-        if (s_eta_age >= 10U && (s_eta_age == 10U || ++s_eta_refresh >= 20U)) {
-            float full, rem, energy, sec;
-            s_eta_age = 11U;
-            s_eta_refresh = 0U;
-            s_eta_bat_seconds = MAIN_ETA_INVALID;
-            if (SW6306_CapacityLoadOK() && s_eta_power_mw >= 200U) {
-                full = SW6306_ReadMaxEnergy_mWh();
-                rem = SW6306_ReadRemainEnergy_mWh();
+        uint32_t interval = s_eta_bat_seconds == MAIN_ETA_INVALID ? 5000U : 10000U;
+        if (elapsed_ms >= interval && seq != s_eta_capacity_seq && SW6306_CapacityLoadOK()) {
+            float full = SW6306_ReadMaxEnergy_mWh();
+            float rem = SW6306_ReadRemainEnergy_mWh();
+            if (seq == SW6306_CapacityReadSequence() && SW6306_CapacityLoadOK()) {
+                s_eta_capacity_seq = seq;
                 if (full > 500.0f && rem >= 0.0f && rem <= full * 1.05f) {
-                    energy = (mode == 1U) ? (full - rem) : rem;
-                    sec = energy * 3600.0f / (float)s_eta_power_mw;
-                    if (sec >= 0.0f && sec < 360000.0f)
+                    float energy = (mode == 1U) ? (full - rem) : rem;
+                    float sec = energy * 3600.0f / (float)s_eta_power_mw;
+                    if (sec >= 0.0f && sec < 360000.0f) {
                         s_eta_bat_seconds = (uint32_t)(sec + 0.5f);
+                        s_eta_bat_stamp = now;
+                        elapsed_ms = 0U;
+                    }
                 }
             }
-            s_eta_bat_stamp = now;
         }
     }
 
     if (s_eta_bat_seconds != MAIN_ETA_INVALID) {
-        uint32_t elapsed = (uint32_t)(now - s_eta_bat_stamp) / 1000U;
+        uint32_t elapsed = elapsed_ms / 1000U;
         best = elapsed < s_eta_bat_seconds ? s_eta_bat_seconds - elapsed : 0U;
     }
     /* LOW_CURRENT 即便没有足够的放电功率用于估算，仍显示超时倒计时。 */
@@ -597,7 +596,6 @@ static void main_screen_create(void)
     /* ETA 状态机复位：首帧必然显示无效，等稳定 5s 后才有值 */
     s_eta_mode = 0U;
     s_eta_bat_seconds = s_eta_seconds = MAIN_ETA_INVALID;
-    s_eta_age = s_eta_refresh = 0U;
     main_refresh();                                   /* 立即画一帧，避免空白 */
     s_timer = lv_timer_create(main_timer_cb, MAIN_REFRESH_MS, NULL);
     lv_obj_invalidate(s_scr);
