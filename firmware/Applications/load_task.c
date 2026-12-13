@@ -183,6 +183,8 @@ void load_task(void *pvParameters)
 {
     (void)pvParameters;
     TickType_t fast = xTaskGetTickCount(), retry = fast, slow = fast + pdMS_TO_TICKS(60000);
+    uint8_t retry_time_only = 0U;
+    uint8_t meter_busy = 0U;
     for (;;) {
         Watchdog_StartService(WD_LOAD);
         if (pm_worker_gated(PM_RTC)) {
@@ -193,10 +195,26 @@ void load_task(void *pvParameters)
             continue;
         }
         uint32_t gen = pm_refresh_pending(PM_RTC);
-        if (s_sd3078_status != I2C_OK && app_due(&retry, pdMS_TO_TICKS(1000))) {
-            Watchdog_EnterInit(WD_LOAD);
-            sd3078_try_init();
-            Watchdog_LeaveInit(WD_LOAD);
+        uint8_t was_online = s_sd3078_status == I2C_OK;
+        /* Allow A2 removal to settle before probing an offline RTC. */
+        uint8_t busy = WLED_AlgoMeterBusy();
+        if (meter_busy && !busy && s_sd3078_status != I2C_OK)
+            retry = xTaskGetTickCount() + pdMS_TO_TICKS(500);
+        meter_busy = busy;
+        if (s_sd3078_status != I2C_OK && (int32_t)(xTaskGetTickCount() - retry) >= 0) {
+            if (retry_time_only) {
+                s_sd3078_status = SD3078_AlgoLoadFast();
+                if (s_sd3078_status == I2C_OK) {
+                    retry_time_only = 0U;
+                    fast = xTaskGetTickCount() + pdMS_TO_TICKS(500);
+                    slow = xTaskGetTickCount();
+                }
+            } else {
+                Watchdog_EnterInit(WD_LOAD);
+                sd3078_try_init();
+                Watchdog_LeaveInit(WD_LOAD);
+            }
+            retry = xTaskGetTickCount() + pdMS_TO_TICKS(busy ? 5000U : 1000U);
         }
         /* 仅Status/System页请求，每秒最多一次；测量完成立刻掉电。 */
         if (s_mcu_adc_active &&
@@ -237,13 +255,19 @@ void load_task(void *pvParameters)
             pm_refresh_done(PM_RTC, gen, s_sd3078_status == I2C_OK);
         }
         if (app_due(&fast, pdMS_TO_TICKS(500))) {
-            if (s_sd3078_status == I2C_OK) s_sd3078_status = SD3078_AlgoLoadFast();
+            if (s_sd3078_status == I2C_OK) {
+                s_sd3078_status = SD3078_AlgoLoadFast();
+                /* A failed time read does not invalidate RTC configuration. */
+                retry_time_only = s_sd3078_status != I2C_OK;
+            }
             if (s_sd3078_status == I2C_OK && s_nvm_ready && nvm_is_dirty())
                 s_sd3078_status = nvm_process();
             if (s_nvm_ready) action_reset_process();
         }
         if (app_due(&slow, pdMS_TO_TICKS(60000)) && s_sd3078_status == I2C_OK)
             s_sd3078_status = SD3078_AlgoLoadSlow();
+        if (was_online && s_sd3078_status != I2C_OK)
+            retry = xTaskGetTickCount() + pdMS_TO_TICKS(busy ? 5000U : 1000U);
         Watchdog_Report(WD_LOAD);
         vTaskDelay(pdMS_TO_TICKS(10));
     }

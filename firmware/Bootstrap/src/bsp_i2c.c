@@ -95,10 +95,15 @@ TaskHandle_t I2C_OverdueLockOwner(void)
     return xTaskGetTickCount() - lock_start > pdMS_TO_TICKS(250) ? lock_owner : NULL;
 }
 
-static int lines_idle(void)
+static int lines_high(void)
 {
     return gpio_input_data_bit_read(GPIOB, GPIO_PINS_6) &&
-           gpio_input_data_bit_read(GPIOB, GPIO_PINS_7) && !i2c_flag_get(I2C1, I2C_BUSYF_FLAG);
+           gpio_input_data_bit_read(GPIOB, GPIO_PINS_7);
+}
+
+static int lines_idle(void)
+{
+    return lines_high() && !i2c_flag_get(I2C1, I2C_BUSYF_FLAG);
 }
 
 static void half_period(void)
@@ -125,6 +130,7 @@ static int release_scl(void)
     return 0;
 }
 
+/* Called with the bus mutex held. A released bus needs no GPIO clocks. */
 static void recover_bus(unsigned reason, i2c_status_type error)
 {
     gpio_init_type pins;
@@ -134,40 +140,44 @@ static void recover_bus(unsigned reason, i2c_status_type error)
     NVIC_DisableIRQ(I2C1_EVT_IRQn);
     NVIC_DisableIRQ(I2C1_ERR_IRQn);
     i2c_enable(I2C1, FALSE);
-    gpio_bits_set(GPIOB, GPIO_PINS_6 | GPIO_PINS_7);
-    gpio_default_para_init(&pins);
-    pins.gpio_pins = GPIO_PINS_6 | GPIO_PINS_7;
-    pins.gpio_mode = GPIO_MODE_OUTPUT;
-    pins.gpio_out_type = GPIO_OUTPUT_OPEN_DRAIN;
-    gpio_init(GPIOB, &pins);
+    int ok = 1;
     half_period();
-    ++i2c_bus_clear_count;
-    int ok = release_scl();
-    for (unsigned i = 0; i < 9 && ok
-                               && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7); ++i) {
-        gpio_bits_reset(GPIOB, GPIO_PINS_6);
+    if (!lines_high()) {
+        gpio_bits_set(GPIOB, GPIO_PINS_6 | GPIO_PINS_7);
+        gpio_default_para_init(&pins);
+        pins.gpio_pins = GPIO_PINS_6 | GPIO_PINS_7;
+        pins.gpio_mode = GPIO_MODE_OUTPUT;
+        pins.gpio_out_type = GPIO_OUTPUT_OPEN_DRAIN;
+        gpio_init(GPIOB, &pins);
         half_period();
+        ++i2c_bus_clear_count;
         ok = release_scl();
-    }
-    if (ok && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
-        ++i2c_sda_stuck_count;
-        ok = 0;
-    }
-    if (ok) {
-        gpio_bits_reset(GPIOB, GPIO_PINS_6);
-        gpio_bits_reset(GPIOB, GPIO_PINS_7);
-        half_period();
-        ok = release_scl();
-        if (ok) {
-            gpio_bits_set(GPIOB, GPIO_PINS_7);
+        for (unsigned i = 0; i < 9 && ok
+                                   && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7); ++i) {
+            gpio_bits_reset(GPIOB, GPIO_PINS_6);
             half_period();
-            if (!gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
-                ++i2c_sda_stuck_count;
-                ok = 0;
-            }
+            ok = release_scl();
         }
-        /* Release our SDA driver even if STOP could not be formed. */
-        gpio_bits_set(GPIOB, GPIO_PINS_7);
+        if (ok && !gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
+            ++i2c_sda_stuck_count;
+            ok = 0;
+        }
+        if (ok) {
+            gpio_bits_reset(GPIOB, GPIO_PINS_6);
+            gpio_bits_reset(GPIOB, GPIO_PINS_7);
+            half_period();
+            ok = release_scl();
+            if (ok) {
+                gpio_bits_set(GPIOB, GPIO_PINS_7);
+                half_period();
+                if (!gpio_input_data_bit_read(GPIOB, GPIO_PINS_7)) {
+                    ++i2c_sda_stuck_count;
+                    ok = 0;
+                }
+            }
+            /* Release our SDA driver even if STOP could not be formed. */
+            gpio_bits_set(GPIOB, GPIO_PINS_7);
+        }
     }
     hi2c1.status = 0;
     hi2c1.error_code = I2C_OK;
@@ -213,6 +223,10 @@ static void i2c_finish_transfer(i2c_handle_type *hi2c);
 static i2c_status_type i2c_exec(uint8_t kind, uint8_t addr, uint8_t reg,
                                 uint8_t *p_buf, uint16_t len)
 {
+    /* A client can resume service even if the watchdog missed the mutex.
+     * Keep the timed GPIO retry for a slave still holding either line. */
+    if (bus_state == BSP_I2C_POISONED && lines_high())
+        recover_bus(BSP_I2C_RC_RETRY, I2C_OK);
     if (bus_state != BSP_I2C_IDLE) return I2C_ERR_INTERRUPT;
     bus_state = BSP_I2C_BUSY;
     transaction_start = wk_timebase_get();
@@ -258,7 +272,10 @@ static i2c_status_type i2c_exec(uint8_t kind, uint8_t addr, uint8_t reg,
             while (!lines_idle() && wk_timebase_get() - start < 10U)
                 vTaskDelay(1);
         }
-        if (!lines_idle()) {
+        /* A failed receive can leave unread RX data even after BUSY clears.
+         * Reset the controller before another slave can inherit that state. */
+        if (!lines_idle() || i2c_flag_get(I2C1, I2C_RDBF_FLAG) ||
+            rc == I2C_ERR_TIMEOUT || rc == I2C_ERR_INTERRUPT) {
             if (reason == BSP_I2C_RC_TRANS_ERROR && rc == I2C_ERR_TIMEOUT)
                 reason = BSP_I2C_RC_NOTIFY_TIMEOUT;
             recover_bus(reason, rc);
@@ -668,7 +685,7 @@ i2c_status_type i2c_memory_read_int(i2c_handle_type* hi2c, i2c_mem_address_width
   }
 
   /* wait for the tdc flag to be set */
-  if (i2c_wait_flag(hi2c, I2C_TDC_FLAG, I2C_EVENT_CHECK_NONE, timeout) != I2C_OK)
+  if (i2c_wait_flag(hi2c, I2C_TDC_FLAG, I2C_EVENT_CHECK_ACKFAIL | I2C_EVENT_CHECK_STOP, timeout) != I2C_OK)
   {
     return I2C_ERR_STEP_4;
   }
@@ -706,10 +723,7 @@ static i2c_status_type i2c_master_irq_handler_int(i2c_handle_type* hi2c)
     /* refresh tx register */
     i2c_refresh_txdt_register(hi2c);
 
-    if(hi2c->pcount != 0)
-    {
-      hi2c->error_code = I2C_ERR_ACKFAIL;
-    }
+    hi2c->error_code = I2C_ERR_ACKFAIL;
   }
   else if (i2c_flag_get(hi2c->i2cx, I2C_TDIS_FLAG) != RESET)
   {
@@ -779,6 +793,8 @@ static i2c_status_type i2c_master_irq_handler_int(i2c_handle_type* hi2c)
   }
   else if (i2c_flag_get(hi2c->i2cx, I2C_STOPF_FLAG) != RESET)
   {
+    if (hi2c->pcount && hi2c->error_code == I2C_OK)
+      hi2c->error_code = I2C_ERR_STOP;
     i2c_finish_transfer(hi2c);
 
     /* disable interrupts */
